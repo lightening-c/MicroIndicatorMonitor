@@ -27,6 +27,68 @@ SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 STATUS = {"running": False, "step": None, "last_update": None, "last_result": None}
 STATUS_LOCK = threading.Lock()
 
+
+def sample_rows(rows, limit):
+    if not isinstance(rows, list) or len(rows) <= limit:
+        return rows if isinstance(rows, list) else []
+    if limit <= 1:
+        return rows[-1:]
+    last = len(rows) - 1
+    return [rows[round(index * last / (limit - 1))] for index in range(limit)]
+
+
+def miniapp_snapshot():
+    """Return the public dashboard fields with mobile-sized historical series."""
+    source = json.loads((DATA_DIR / "analysis_trimmed.json").read_text(encoding="utf-8"))
+    keys = (
+        "update_time", "major_indices", "broad_indices", "style_indices", "industry_indices",
+        "etf_valuation", "sentiment", "market_crowding", "nfgj", "fear_greed_index", "market_breadth",
+    )
+    data = {key: source[key] for key in keys if key in source}
+    for key in ("major_indices", "broad_indices", "style_indices", "industry_indices"):
+        for item in data.get(key, []):
+            item["ts_data"] = sample_rows(item.get("ts_data", []), 60)
+    for item in data.get("etf_valuation", []):
+        item["ts_data"] = sample_rows(item.get("ts_data", []), 90)
+    for item in data.get("sentiment", {}).values():
+        item["ts_data"] = sample_rows(item.get("ts_data", []), 120)
+
+    proxy = data.get("market_crowding", {}).get("proxy")
+    if isinstance(proxy, dict):
+        keep = ("date", "small", "micro", "csi800", "hs300", "zz500", "other", "bj")
+        proxy["ts_data"] = [
+            {key: point[key] for key in keep if key in point}
+            for point in sample_rows(proxy.get("ts_data", []), 120)
+        ]
+
+    source_nfgj = data.get("nfgj", {})
+    nfgj = {
+        key: source_nfgj[key]
+        for key in ("buckets", "narratives")
+        if key in source_nfgj
+    }
+    nfgj["items"] = []
+    for source_item in source_nfgj.get("items", []):
+        item = {
+            key: source_item[key]
+            for key in ("key", "name", "latest", "float_mv_yi", "float_mv_wanyi", "n_etf", "conv_yi_per_pp")
+            if key in source_item
+        }
+        # Add only the history fields that charts and metrics consume.
+        series = source_item.get("ts", [])
+        # Preserve the last year day-by-day for short ranges; sample earlier
+        # history while keeping the full-history trend available.
+        recent = series[-242:]
+        older = sample_rows(series[:-242], 20) if len(series) > 242 else []
+        keep = ("date", "pct", "idx_level", "amt_diff", "etf_mv_yi", "d20", "d60")
+        item["ts"] = [
+            {key: point[key] for key in keep if key in point}
+            for point in older + recent
+        ]
+        nfgj["items"].append(item)
+    data["nfgj"] = nfgj
+    return data
+
 DATA_DIR.mkdir(exist_ok=True)
 try:
     STATUS.update(json.loads(UPDATE_LOG.read_text(encoding="utf-8")))
@@ -225,7 +287,7 @@ def daily_update_loop():
 
 
 class APIHandler(tornado.web.RequestHandler):
-    def get(self, path):
+    async def get(self, path):
         if path == "status":
             with STATUS_LOCK:
                 status = dict(STATUS)
@@ -240,6 +302,15 @@ class APIHandler(tornado.web.RequestHandler):
             except Exception as exc:
                 self.set_status(500)
                 self.write({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        elif path == "miniapp/snapshot":
+            try:
+                snapshot = await tornado.ioloop.IOLoop.current().run_in_executor(None, miniapp_snapshot)
+                self.set_header("Cache-Control", "public, max-age=60")
+                self.write(snapshot)
+            except Exception as exc:
+                log(f"[MINIAPP] 快照生成失败 {type(exc).__name__}: {exc}")
+                self.set_status(503)
+                self.write({"ok": False, "error": "mini-program snapshot unavailable"})
         else:
             self.set_status(404)
             self.write({"ok": False})
