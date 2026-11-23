@@ -1,0 +1,26 @@
+[Unit]
+Description=Micro Indicator Monitor web application
+After=network.target
+
+[Service]
+Type=simple
+User=microapp
+WorkingDirectory=/root/micro-indicator-monitor
+Group=microapp
+Environment=PORT=4323
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=MPLCONFIGDIR=/tmp/micro-matplotlib
+ExecStart=/usr/bin/python3 /root/micro-indicator-monitor/server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+UMask=027
+ReadWritePaths=/root/micro-indicator-monitor/data
+
+[Install]
+WantedBy=multi-user.target

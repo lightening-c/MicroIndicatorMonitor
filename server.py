@@ -1,316 +1,294 @@
-"""
-微观指标跟踪 — 本地服务器
-端口 4323, 提供静态文件 + API: POST /api/update 触发全流程更新
-"""
-import http.server
+"""Web server for the public MicroIndicatorMonitor dashboard."""
+import json
+import os
+from pathlib import Path
+import signal
 import subprocess
 import sys
-import os
-import json
 import threading
 import time
 import traceback
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SRC_DIR = os.path.join(BASE_DIR, "src")
-if SRC_DIR not in sys.path:
-    sys.path.insert(0, SRC_DIR)
+import tornado.ioloop
+import tornado.web
+
+BASE_DIR = Path(__file__).resolve().parent
+SRC_DIR = BASE_DIR / "src"
+sys.path.insert(0, str(SRC_DIR))
+DATA_DIR = BASE_DIR / "data"
+UPDATE_LOG = DATA_DIR / "update_log.json"
+SERVER_LOG = DATA_DIR / "server.log"
+INITIAL_BUILD_PID = DATA_DIR / "initial_build.pid"
+PORT = int(os.environ.get("PORT", "4323"))
 PYTHON = sys.executable
-DATA_DIR = os.path.join(BASE_DIR, "data")
-UPDATE_LOG = os.path.join(DATA_DIR, "update_log.json")
-SERVER_LOG = os.path.join(DATA_DIR, "server.log")
-
-# Ensure data dir
-os.makedirs(DATA_DIR, exist_ok=True)
-
-
-def log(msg):
-    """Print and append to data/server.log so failures stay diagnosable
-    after the console window is gone."""
-    line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
-    print(line)
-    try:
-        with open(SERVER_LOG, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except Exception:
-        pass
-
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 STATUS = {"running": False, "step": None, "last_update": None, "last_result": None}
+STATUS_LOCK = threading.Lock()
 
-if os.path.exists(UPDATE_LOG):
+DATA_DIR.mkdir(exist_ok=True)
+try:
+    STATUS.update(json.loads(UPDATE_LOG.read_text(encoding="utf-8")))
+except (OSError, ValueError):
+    pass
+
+
+def initial_build_running():
     try:
-        with open(UPDATE_LOG, "r", encoding="utf-8") as f:
-            saved = json.load(f)
-            STATUS["last_update"] = saved.get("last_update")
-            STATUS["last_result"] = saved.get("last_result")
-    except:
+        pid = int(INITIAL_BUILD_PID.read_text(encoding="ascii").strip())
+        command = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        if str(BASE_DIR / "run_all.py") not in command:
+            raise ProcessLookupError
+        os.kill(pid, 0)
+        return True
+    except (OSError, ValueError):
+        try:
+            INITIAL_BUILD_PID.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def log(message):
+    line = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {message}"
+    print(line, flush=True)
+    try:
+        with SERVER_LOG.open("a", encoding="utf-8") as stream:
+            stream.write(line + "\n")
+    except OSError:
         pass
 
 
-def _run_step(name, script, timeout):
-    """Run one pipeline step, streaming its output to data/pipeline.log.
-
-    Output goes to a file instead of a pipe: a killed child on Windows can
-    leave grandchildren holding the pipe open, which makes subprocess.run's
-    post-timeout communicate() block forever and the UI stay at "更新中".
-    """
-    script_path = os.path.join(SRC_DIR, script)
-    pipeline_log = os.path.join(DATA_DIR, "pipeline.log")
+def run_step(name, script, timeout):
+    script_path = SRC_DIR / script
+    pipeline_log = DATA_DIR / "pipeline.log"
     log(f"[UPDATE] Running {name}: {script_path} (timeout {timeout}s)")
-
-    with open(pipeline_log, "a", encoding="utf-8", errors="replace") as out:
-        out.write(f"\n{'='*60}\n[{datetime.now():%Y-%m-%d %H:%M:%S}] {name} 开始\n")
+    with pipeline_log.open("a", encoding="utf-8", errors="replace") as out:
+        out.write(f"\n{'=' * 60}\n[{datetime.now():%Y-%m-%d %H:%M:%S}] {name} 开始\n")
         out.flush()
         proc = subprocess.Popen(
-            [PYTHON, script_path],
-            stdout=out, stderr=subprocess.STDOUT,
+            [PYTHON, str(script_path)], stdout=out, stderr=subprocess.STDOUT,
             cwd=BASE_DIR, text=True, encoding="utf-8", errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            start_new_session=(os.name == "posix"),
         )
         try:
             code = proc.wait(timeout=timeout)
             ok = code == 0
             out.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {name} 结束 退出码={code}\n")
         except subprocess.TimeoutExpired:
-            # 杀掉整个进程树，否则遗留进程会继续占用文件和网络
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                           capture_output=True)
+            if os.name == "posix":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
             proc.wait(timeout=30)
             out.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {name} 超时 {timeout}s，已终止\n")
             out.flush()
             return False, f"Timeout after {timeout}s"
-
     try:
-        with open(pipeline_log, "r", encoding="utf-8", errors="replace") as f:
-            tail = f.read()[-800:]
-    except Exception:
+        tail = pipeline_log.read_text(encoding="utf-8", errors="replace")[-800:]
+    except OSError:
         tail = ""
     return ok, tail
 
 
 def run_update():
-    STATUS["running"] = True
-    STATUS["step"] = "开始"
+    with STATUS_LOCK:
+        STATUS["running"] = True
+        STATUS["step"] = "开始"
     try:
-        # 采集步骤涉及 70+ 个接口/5000+ 只股票，耗时远大于分析步骤，单独给足超时
         steps = [
             ("采集数据", "fetch_data.py", 1800),
-            ("ETF资金", "fetch_nfgj.py", 900),
+            ("ETF资金", "fetch_nfgj.py", 3600),
             ("分析引擎", "analyze.py", 600),
             ("构建页面", "build_dashboard.py", 120),
         ]
         results = []
         for name, script, timeout in steps:
-            STATUS["step"] = name
-            ok, output = _run_step(name, script, timeout)
+            with STATUS_LOCK:
+                STATUS["step"] = name
+            ok, output = run_step(name, script, timeout)
             results.append({"step": name, "ok": ok, "output": output})
             log(f"[UPDATE] {name}: {'OK' if ok else 'FAILED'}")
             if not ok:
                 break
-
-        success = all(r["ok"] for r in results)
-        STATUS["last_update"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        STATUS["last_result"] = {"success": success, "steps": results}
-
-        with open(UPDATE_LOG, "w", encoding="utf-8") as f:
-            json.dump({"last_update": STATUS["last_update"],
-                       "last_result": STATUS["last_result"]}, f, ensure_ascii=False, indent=2)
+        success = bool(results) and all(row["ok"] for row in results)
+        with STATUS_LOCK:
+            STATUS["last_update"] = datetime.now(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M:%S")
+            STATUS["last_result"] = {"success": success, "steps": results}
+            saved = {key: STATUS[key] for key in ("last_update", "last_result")}
+        UPDATE_LOG.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
         log(f"[UPDATE] Pipeline complete: {'SUCCESS' if success else 'FAILED'}")
-        return success, results
-    except Exception as e:
+    except Exception as exc:
         log("[UPDATE] 未捕获异常:\n" + traceback.format_exc())
-        STATUS["last_result"] = {"success": False, "error": str(e)}
-        return False, [{"step": "异常", "ok": False, "output": str(e)}]
+        with STATUS_LOCK:
+            STATUS["last_result"] = {"success": False, "error": str(exc)}
     finally:
-        STATUS["running"] = False
-        STATUS["step"] = None
+        with STATUS_LOCK:
+            STATUS["running"] = False
+            STATUS["step"] = None
 
 
-def _realtime_loop():
-    """盘中每 5 分钟采一次实时快照（供「当日」视图与分时采样）。"""
+def last_nfgj_date():
+    try:
+        with (DATA_DIR / "nfgj_hs300.csv").open(encoding="utf-8-sig") as stream:
+            lines = stream.read().strip().splitlines()
+        return lines[-1].split(",")[0] if len(lines) > 1 else None
+    except OSError:
+        return None
+
+
+def realtime_loop():
     time.sleep(3)
     while True:
         try:
             import fetch_rt
             if fetch_rt.market_open():
-                s = fetch_rt.snapshot()
-                log(f"[RT] snapshot {s['time']} alerts={len(s.get('alerts') or [])}")
-        except Exception as e:
-            log(f"[RT] 快照失败: {type(e).__name__} {e}")
+                snapshot = fetch_rt.snapshot()
+                log(f"[RT] snapshot {snapshot['time']} alerts={len(snapshot.get('alerts') or [])}")
+        except Exception as exc:
+            log(f"[RT] 快照失败: {type(exc).__name__} {exc}")
         time.sleep(300)
 
 
-NFGJ_CSV = os.path.join(DATA_DIR, "nfgj_hs300.csv")
-RECHECK_TIMES = [(20, 30), (21, 30), (22, 30), (23, 30)]
-
-
-def _last_nfgj_date():
-    """ETF 资金跟踪里最新一条份额日期（YYYYMMDD）。"""
-    try:
-        with open(NFGJ_CSV, "r", encoding="utf-8-sig") as f:
-            lines = f.read().strip().splitlines()
-        return lines[-1].split(",")[0] if len(lines) > 1 else None
-    except Exception:
-        return None
-
-
-def _evening_recheck_loop():
-    """交易所当晚才披露当日 ETF 份额：若当天缺失，在固定时点自动补采。"""
+def evening_recheck_loop():
     done = set()
+    times = [(20, 30), (21, 30), (22, 30), (23, 30)]
     time.sleep(20)
     while True:
         try:
-            now = datetime.now()
+            now = datetime.now(SHANGHAI_TZ)
             today = now.strftime("%Y%m%d")
             if now.weekday() < 5:
-                for hh, mm in RECHECK_TIMES:
-                    key = (today, hh, mm)
-                    if now.hour * 60 + now.minute >= hh * 60 + mm and key not in done:
-                        last = _last_nfgj_date() or ""
-                        if last >= today:
-                            done.add(key)
-                            log(f"[RECHECK] {hh:02d}:{mm:02d} 已有当日份额（{last}）")
-                            continue
-                        if STATUS["running"]:
-                            # 有更新在跑：不标记完成，下一分钟再试
-                            continue
+                for hour, minute in times:
+                    key = (today, hour, minute)
+                    if now.hour * 60 + now.minute < hour * 60 + minute or key in done:
+                        continue
+                    latest = last_nfgj_date() or ""
+                    if latest >= today:
                         done.add(key)
-                        log(f"[RECHECK] {hh:02d}:{mm:02d} 当日份额缺失（最新 {last}），自动补采")
+                        continue
+                    with STATUS_LOCK:
+                        if STATUS["running"]:
+                            continue
                         STATUS["running"] = True
-                        try:
-                            for name, script, to in (("ETF资金", "fetch_nfgj.py", 900),
-                                                     ("分析引擎", "analyze.py", 600),
-                                                     ("构建页面", "build_dashboard.py", 120)):
+                    done.add(key)
+                    log(f"[RECHECK] {hour:02d}:{minute:02d} 当日份额缺失（最新 {latest}），自动补采")
+                    try:
+                        for name, script, timeout in (("ETF资金", "fetch_nfgj.py", 3600),
+                                                      ("分析引擎", "analyze.py", 600),
+                                                      ("构建页面", "build_dashboard.py", 120)):
+                            with STATUS_LOCK:
                                 STATUS["step"] = name
-                                ok, _ = _run_step(name, script, to)
-                                log(f"[RECHECK] {name}: {'OK' if ok else 'FAILED'}")
-                                if not ok:
-                                    break
-                        finally:
+                            ok, _ = run_step(name, script, timeout)
+                            log(f"[RECHECK] {name}: {'OK' if ok else 'FAILED'}")
+                            if not ok:
+                                break
+                    finally:
+                        with STATUS_LOCK:
                             STATUS["running"] = False
                             STATUS["step"] = None
-                        if _last_nfgj_date() == today:
-                            log("[RECHECK] 已补到当日份额")
-        except Exception as e:
-            log(f"[RECHECK] 异常 {type(e).__name__}: {e}")
+        except Exception as exc:
+            log(f"[RECHECK] 异常 {type(exc).__name__}: {exc}")
         time.sleep(60)
 
 
-def start_realtime_thread():
-    t = threading.Thread(target=_realtime_loop, daemon=True)
-    t.start()
+def daily_update_loop():
+    """Run the complete data pipeline once after the China market closes each weekday."""
+    done = set()
+    time.sleep(10)
+    while True:
+        try:
+            now = datetime.now(SHANGHAI_TZ)
+            today = now.strftime("%Y%m%d")
+            if now.weekday() < 5 and now.hour >= 18 and today not in done:
+                with STATUS_LOCK:
+                    last = STATUS.get("last_update") or ""
+                    already_updated = last.startswith(now.strftime("%Y-%m-%d")) and (STATUS.get("last_result") or {}).get("success")
+                    if already_updated:
+                        done.add(today)
+                    elif not STATUS["running"] and not initial_build_running():
+                        STATUS["running"] = True
+                        STATUS["step"] = "每日自动更新"
+                        done.add(today)
+                        log("[SCHEDULE] 启动工作日 18:00 完整数据更新")
+                        threading.Thread(target=run_update, daemon=True).start()
+            # 保留最近日期即可，避免服务长期运行时集合无限增长。
+            if len(done) > 10:
+                done = {today}
+        except Exception as exc:
+            log(f"[SCHEDULE] 每日自动更新调度异常 {type(exc).__name__}: {exc}")
+        time.sleep(30)
 
 
-class APIHandler(http.server.SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=BASE_DIR, **kwargs)
-
-    def do_POST(self):
-        if self.path == "/api/update":
-            if STATUS["running"]:
-                self.send_json(409, {"ok": False, "message": "更新正在运行中，请稍后再试"})
-                return
-            print("[API] Starting update thread...")
-            t = threading.Thread(target=run_update, daemon=True)
-            t.start()
-            self.send_json(200, {"ok": True, "message": "更新已启动"})
-        # CORS preflight: GET-like fallback for OPTIONS not handled
-        elif self.path == "/api/update" and self.command == "OPTIONS":
-            self.do_OPTIONS()
-        else:
-            self.send_json(404, {"ok": False, "message": "Not Found"})
-
-    def do_GET(self):
-        parsed = self.path.split("?")[0]
-        if parsed == "/api/status":
-            self.send_json(200, {
-                "ok": True,
-                "running": STATUS["running"],
-                "step": STATUS.get("step"),
-                "last_update": STATUS["last_update"],
-                "last_result": STATUS["last_result"],
-            })
-        elif parsed == "/api/realtime":
+class APIHandler(tornado.web.RequestHandler):
+    def get(self, path):
+        if path == "status":
+            with STATUS_LOCK:
+                status = dict(STATUS)
+            if initial_build_running():
+                status["running"] = True
+                status["step"] = "首次数据初始化"
+            self.write({"ok": True, **status})
+        elif path == "realtime":
             try:
                 import fetch_rt
-                self.send_json(200, fetch_rt.load_snapshot(max_age=60))
-            except Exception as e:
-                self.send_json(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
-        elif parsed in ("/", "/dashboard.html", "/index.html"):
-            self.path = "/dashboard.html"
-            self._serve_file("text/html; charset=utf-8")
-        elif parsed.startswith("/data/") or parsed.startswith("/static/"):
-            self._serve_file(None)  # auto detect
+                self.write(fetch_rt.load_snapshot(max_age=60))
+            except Exception as exc:
+                self.set_status(500)
+                self.write({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
         else:
-            self._serve_file(None)
+            self.set_status(404)
+            self.write({"ok": False})
 
-    def _serve_file(self, mime):
-        """Serve a static file with proper MIME type.
-        Never blocks — writes response synchronously."""
-        file_path = self.translate_path(self.path)
-        if not os.path.isfile(file_path):
-            self.send_error(404, "Not Found")
+    def post(self, path):
+        if path != "update":
+            self.set_status(404)
+            self.write({"ok": False})
             return
-        try:
-            with open(file_path, "rb") as f:
-                body = f.read()
-            self.send_response(200)
-            if mime:
-                self.send_header("Content-Type", mime)
-            elif file_path.endswith(".json"):
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-            elif file_path.endswith(".js"):
-                self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            elif file_path.endswith(".css"):
-                self.send_header("Content-Type", "text/css; charset=utf-8")
-            self.send_header("Content-Length", len(body))
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            self.wfile.write(body)
-        except Exception as e:
-            self.send_error(500, str(e))
+        with STATUS_LOCK:
+            if STATUS["running"] or initial_build_running():
+                self.set_status(409)
+                self.write({"ok": False, "message": "更新正在运行中，请稍后再试"})
+                return
+            STATUS["running"] = True
+        threading.Thread(target=run_update, daemon=True).start()
+        self.write({"ok": True, "message": "更新已启动"})
 
-    def send_json(self, code, data):
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", len(body))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.end_headers()
-        self.wfile.write(body)
 
-    def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
+class DashboardHandler(tornado.web.StaticFileHandler):
+    def head(self, path=""):
+        return super().head(path or "dashboard.html")
 
-    def log_message(self, format, *args):
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] {args[0]}")
+    def get(self, path="dashboard.html", include_body=True):
+        if not path:
+            path = "dashboard.html"
+        return super().get(path, include_body=include_body)
+
+    def set_extra_headers(self, path):
+        self.set_header("Cache-Control", "no-cache")
+
+
+def make_app():
+    return tornado.web.Application([
+        (r"/api/(.*)", APIHandler),
+        (r"/static/(.*)", DashboardHandler, {"path": str(BASE_DIR)}),
+        (r"/", DashboardHandler, {"path": str(BASE_DIR), "default_filename": "dashboard.html"}),
+        (r"/(.*)", DashboardHandler, {"path": str(BASE_DIR)}),
+    ], debug=False, compress_response=True)
 
 
 def main():
-    port = 4323
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", port), APIHandler)
-    log(f"服务器启动 http://localhost:{port} (python={PYTHON})")
-    start_realtime_thread()
-    threading.Thread(target=_evening_recheck_loop, daemon=True).start()
-    print(f"\n{'='*60}")
-    print(f"  微观指标跟踪服务器")
-    print(f"  http://localhost:{port}")
-    print(f"  POST /api/update -> 触发全流程更新")
-    print(f"  GET  /api/status  -> 查看更新状态")
-    print(f"  按 Ctrl+C 停止")
-    print(f"{'='*60}\n")
-    sys.stdout.flush()
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        log("服务器已停止")
-        server.shutdown()
+    app = make_app()
+    app.listen(PORT, address="127.0.0.1", xheaders=True)
+    log(f"微观指标服务启动 http://127.0.0.1:{PORT}")
+    threading.Thread(target=realtime_loop, daemon=True).start()
+    threading.Thread(target=evening_recheck_loop, daemon=True).start()
+    threading.Thread(target=daily_update_loop, daemon=True).start()
+    tornado.ioloop.IOLoop.current().start()
 
 
 if __name__ == "__main__":

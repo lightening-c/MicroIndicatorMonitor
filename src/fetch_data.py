@@ -12,7 +12,8 @@ import pandas as pd
 import numpy as np
 import akshare as ak
 import requests
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from paths import DATA_DIR, CONFIG_FILE
 
@@ -230,50 +231,106 @@ def fetch_sw_industry_index(sw_code, ind_id, ind_name):
 #  市场宽度指标（涨跌停板、涨跌家数）
 #  通过东方财富 push2 clist/get 接口拉取全市场股票
 # ═══════════════════════════════════════════════════════════════
+MARKET_SNAPSHOT = None
+MARKET_TRADE_DATE = None
+MARKET_SNAPSHOT_ATTEMPTED = False
+
+
 def fetch_market_breadth():
     """获取市场宽度数据：涨跌停板数量、涨跌家数"""
+    global MARKET_SNAPSHOT, MARKET_TRADE_DATE, MARKET_SNAPSHOT_ATTEMPTED
     print(f"\n>> 采集: 市场宽度数据")
+    MARKET_SNAPSHOT_ATTEMPTED = True
 
     try:
-        # 使用东财全A股列表接口，一次性获取涨跌停情况和涨跌家数
-        # fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23 表示沪深A股
+        # 东财 clist 接口每页最多返回 100 条，必须翻页才能得到全市场样本。
+        # 按代码稳定排序，避免分页过程中按涨幅排序导致记录跨页移动。
         url = "https://push2.eastmoney.com/api/qt/clist/get"
-        params = {
-            "pn": "1",
-            "pz": "10000",
+        base_params = {
+            "pz": "100",
             "po": "1",
             "np": "1",
             "ut": "bd1d9ddb04089700cf9c27f6f7426281",
             "fltt": "2",
             "invt": "2",
-            "fid": "f3",
+            "fid": "f12",
             "fs": "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
-            "fields": "f2,f3,f12,f14",
+            "fields": "f2,f3,f6,f12,f14,f124,f26",
             "_": str(int(time.time() * 1000)),
         }
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "Referer": "https://quote.eastmoney.com/",
         }
-        resp = requests.get(url, params=params, headers=headers, timeout=30)
-        data = resp.json()
+        def get_page(page):
+            last_error = None
+            for attempt in range(3):
+                try:
+                    response = requests.get(url, params={**base_params, "pn": str(page)},
+                                            headers=headers, timeout=30)
+                    response.raise_for_status()
+                    return response.json()
+                except Exception as e:
+                    last_error = e
+                    if attempt < 2:
+                        time.sleep(1 + attempt)
+            raise RuntimeError(f"东财行情第 {page} 页请求失败: {last_error}")
 
-        if not data.get("data") or not data["data"].get("diff"):
+        first = get_page(1)
+        payload = first.get("data") or {}
+        if not payload.get("diff"):
             print(f"  [WARN] 市场宽度接口返回空数据")
             return None
+        total_reported = int(payload.get("total") or len(payload["diff"]))
+        pages = (total_reported + int(base_params["pz"]) - 1) // int(base_params["pz"])
+        stocks = list(payload["diff"])
+        for page in range(2, pages + 1):
+            page_data = get_page(page).get("data") or {}
+            stocks.extend(page_data.get("diff") or [])
+            if page % 10 == 0:
+                time.sleep(0.15)
+        # 防止接口分页异常时以部分样本冒充全市场统计。
+        unique_codes = {str(s.get("f12")) for s in stocks if s.get("f12")}
+        if len(unique_codes) < total_reported * 0.98:
+            raise ValueError(f"全市场分页不完整或有重复：唯一代码 {len(unique_codes)} / {total_reported}")
 
-        stocks = data["data"]["diff"]
-        total = len(stocks)
-        # f2=最新价（非0表示交易日已收盘或正在交易）, f3=涨跌幅
-        up_count = sum(1 for s in stocks if s.get("f3") is not None and s["f3"] > 0)
-        down_count = sum(1 for s in stocks if s.get("f3") is not None and s["f3"] < 0)
-        flat_count = total - up_count - down_count
+        pct = lambda s: pd.to_numeric(s.get("f3"), errors="coerce")
+        valid = [(s, pct(s)) for s in stocks]
+        valid = [(s, change) for s, change in valid if pd.notna(change)]
+        up_count = sum(change > 0 for _, change in valid)
+        down_count = sum(change < 0 for _, change in valid)
+        flat_count = sum(change == 0 for _, change in valid)
 
-        # 涨跌停板判断：涨跌幅 >= 9.9%（考虑科创板20%、北交所30%）
-        limit_up = sum(1 for s in stocks if s.get("f3") is not None and s["f3"] >= 9.5)
-        limit_down = sum(1 for s in stocks if s.get("f3") is not None and s["f3"] <= -9.5)
+        def limit_threshold(stock):
+            code = str(stock.get("f12") or "")
+            name = str(stock.get("f14") or "").upper()
+            if code.startswith(("300", "301", "688", "689")):
+                return 20.0
+            if code.startswith(("4", "8")):
+                return 30.0
+            if "ST" in name:
+                return 5.0
+            return 10.0
 
-        today = datetime.now().strftime("%Y-%m-%d")
+        limit_up = sum(change >= limit_threshold(s) - 0.15 for s, change in valid)
+        limit_down = sum(change <= -limit_threshold(s) + 0.15 for s, change in valid)
+
+        # 使用行情时间标记所属交易日；周末访问会继续显示最近交易日，不产生周末假记录。
+        stamps = [pd.to_numeric(s.get("f124"), errors="coerce") for s, _ in valid]
+        stamps = [int(v) for v in stamps if pd.notna(v) and v > 0]
+        if stamps:
+            stamp = max(stamps)
+            if stamp > 10**12:
+                stamp //= 1000
+            today = datetime.fromtimestamp(stamp, tz=timezone.utc).astimezone(
+                ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d")
+        else:
+            local_now = datetime.now(ZoneInfo("Asia/Shanghai"))
+            if local_now.weekday() >= 5:
+                raise ValueError("行情无有效时间戳，拒绝将周末日期写成交易日")
+            today = local_now.strftime("%Y-%m-%d")
+        MARKET_SNAPSHOT = stocks
+        MARKET_TRADE_DATE = today
         results = {}
 
         # 涨跌停板
@@ -289,7 +346,7 @@ def fetch_market_breadth():
         ])
         results["advance_decline"] = df_advance
 
-        print(f"  [INFO] 全市场 {total} 只股票，涨{up_count} 跌{down_count} 平{flat_count}，"
+        print(f"  [INFO] 全市场 {len(valid)} / {total_reported} 只股票，涨{up_count} 跌{down_count} 平{flat_count}，"
               f"涨停{limit_up} 跌停{limit_down}")
 
         return results
@@ -592,60 +649,29 @@ def fetch_crowding_proxy(start="2018-01-01"):
 
 def fetch_market_crowding():
     """获取全市场成交额前5%个股成交占比（市场拥挤度指标）"""
+    global MARKET_SNAPSHOT_ATTEMPTED
     print(f"\n>> 采集: 市场拥挤度")
 
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    if MARKET_SNAPSHOT is None and not MARKET_SNAPSHOT_ATTEMPTED:
+        fetch_market_breadth()
+    stocks = MARKET_SNAPSHOT or []
+    if not stocks or not MARKET_TRADE_DATE:
+        print("  [WARN] 没有完整全市场行情快照；不写入拥挤度")
+        return None
 
-    try:
-        df = ak.stock_zh_a_spot()
-        if df is None or df.empty:
-            print(f"  [WARN] stock_zh_a_spot 返回空")
-            return _crowding_fallback(today_str)
+    amounts = pd.to_numeric(pd.Series([s.get("f6") for s in stocks]), errors="coerce").dropna()
+    amounts = amounts[amounts > 0]
+    if len(amounts) < 100:
+        print(f"  [WARN] 有效成交额数据不足({len(amounts)}条)，不写入拥挤度")
+        return None
 
-        # 优先按列名找成交额，取不到再退回第 12 列（新浪快照顺序偶尔变化）
-        cands = [c for c in df.columns if str(c).strip() in ("成交额", "成交金额", "amount")]
-        amount_col = cands[0] if cands else df.columns[11]
-        amounts = pd.to_numeric(df[amount_col], errors="coerce").dropna()
-        amounts = amounts[amounts > 0]
-
-        if len(amounts) < 100:
-            print(f"  [WARN] 有效成交额数据不足({len(amounts)}条)")
-            return _crowding_fallback(today_str)
-
-        total_amount = amounts.sum()
-        top5_count = max(1, len(amounts) // 20)
-        amounts_sorted = amounts.sort_values(ascending=False).values
-        top5_amount = amounts_sorted[:top5_count].sum()
-        ratio = round(top5_amount / total_amount * 100, 2)
-
-        print(f"  [INFO] 全市场 {len(amounts)} 只股票, 总成交额 {total_amount/1e8:.0f} 亿元")
-        print(f"  [INFO] 前5%个股({top5_count}只)成交占比: {ratio}%")
-
-        # Build historical or append to existing CSV
-        return _save_crowding(today_str, ratio, total_amount, top5_amount, top5_count, len(amounts))
-    except Exception as e:
-        print(f"  [ERR] 市场拥挤度获取失败: {e}")
-        traceback.print_exc()
-        return _crowding_fallback(today_str)
-
-
-def _crowding_fallback(today_str, ratio=None, total_amount=None):
-    """Fallback: use sh_index volume as proxy ratio estimate"""
-    print(f"  [INFO] 使用上证指数成交额作为替代指标")
-    try:
-        from fetch_data import fetch_index_daily as _fid
-        df = _fid("sh000001", "上证指数")
-        if df is not None and not df.empty:
-            vol = float(df.iloc[-1, -1]) / 1e8  # to 亿元
-            if ratio is None:
-                # Rough estimate: top5% stocks ~ 35-45% of total
-                ratio = round(min(50, max(20, vol * 0.01 + 25)), 2)
-            if total_amount is None:
-                total_amount = vol * 2.3  # 沪市 ~43% of total
-            return _save_crowding(today_str, ratio, total_amount, total_amount * ratio / 100, 250, 5000)
-    except Exception as e:
-        print(f"  [ERR] 替代方案也失败: {e}")
-    return None
+    total_amount = float(amounts.sum())
+    top5_count = max(1, len(amounts) // 20)
+    amounts_sorted = amounts.sort_values(ascending=False).values
+    top5_amount = float(amounts_sorted[:top5_count].sum())
+    ratio = round(top5_amount / total_amount * 100, 2)
+    print(f"  [INFO] 全市场 {len(amounts)} 只有效成交股票, 前5%个股({top5_count}只)成交占比: {ratio}%")
+    return _save_crowding(MARKET_TRADE_DATE, ratio, total_amount, top5_amount, top5_count, len(amounts))
 
 
 def _save_crowding(today_str, ratio, total_amount, top5_amount, top5_count, total_stocks):
@@ -1126,14 +1152,10 @@ def fetch_all():
         breadth_data = fetch_market_breadth()
         if breadth_data:
             for key, df in breadth_data.items():
-                if save_csv(df, key):
+                if _merge_breadth_history(key, df):
                     results["success"].append(key)
                 else:
                     results["failed"].append(key)
-
-            # 合并历史数据
-            _merge_breadth_history("limit_stats", ["涨停数量", "跌停数量"])
-            _merge_breadth_history("advance_decline", ["上涨家数", "下跌家数", "平盘家数", "涨跌比"])
         else:
             results["failed"].extend(["limit_stats", "advance_decline"])
     except Exception as e:
@@ -1204,7 +1226,7 @@ def fetch_all():
         try:
             df_val = fetch_index_valuation(vcode, vname)
             if df_val is not None and not df_val.empty:
-                if save_csv(df_val, val_id):
+                if _merge_valuation_history(df_val, val_id):
                     results["success"].append(val_id)
                 else:
                     results["failed"].append(val_id)
@@ -1292,23 +1314,38 @@ def fetch_all():
     return results
 
 
-def _merge_breadth_history(csv_id, columns):
-    """将新获取的市场宽度数据与历史CSV合并"""
+def _merge_breadth_history(csv_id, new_data):
+    """先读旧历史再合并新市场宽度数据，按交易日去重后写回。"""
     filepath = os.path.join(DATA_DIR, f"{csv_id}.csv")
-    if not os.path.exists(filepath):
-        return
-
     try:
-        existing = pd.read_csv(filepath, encoding="utf-8-sig")
-        new_data = pd.read_csv(filepath, encoding="utf-8-sig")
-        # 去重
-        if "日期" in new_data.columns:
-            combined = pd.concat([existing, new_data], ignore_index=True)
-            combined = combined.drop_duplicates(subset=["日期"], keep="last")
-            combined = combined.sort_values("日期")
-            combined.to_csv(filepath, index=False, encoding="utf-8-sig")
-    except Exception:
-        pass
+        existing = pd.read_csv(filepath, encoding="utf-8-sig") if os.path.exists(filepath) else pd.DataFrame()
+        combined = pd.concat([existing, new_data], ignore_index=True, sort=False)
+        combined["日期"] = pd.to_datetime(combined["日期"], errors="coerce").dt.strftime("%Y-%m-%d")
+        combined = combined.dropna(subset=["日期"]).drop_duplicates(subset=["日期"], keep="last")
+        combined = combined.sort_values("日期")
+        combined.to_csv(filepath, index=False, encoding="utf-8-sig")
+        return True
+    except Exception as e:
+        print(f"  [ERR] 市场宽度历史合并失败 ({csv_id}): {e}")
+        return False
+
+
+def _merge_valuation_history(new_data, csv_id):
+    """保留估值源历史；短期回退源不得覆盖更长的既有序列。"""
+    filepath = os.path.join(DATA_DIR, f"{csv_id}.csv")
+    try:
+        existing = pd.read_csv(filepath, encoding="utf-8-sig") if os.path.exists(filepath) else pd.DataFrame()
+        combined = pd.concat([existing, new_data], ignore_index=True, sort=False)
+        if "日期" not in combined.columns:
+            raise ValueError("缺少日期列")
+        combined["日期"] = pd.to_datetime(combined["日期"], errors="coerce").dt.strftime("%Y-%m-%d")
+        combined = combined.dropna(subset=["日期"]).drop_duplicates(subset=["日期"], keep="last")
+        combined = combined.sort_values("日期")
+        combined.to_csv(filepath, index=False, encoding="utf-8-sig")
+        return True
+    except Exception as e:
+        print(f"  [ERR] 估值历史合并失败 ({csv_id}): {e}")
+        return False
 
 
 if __name__ == "__main__":
