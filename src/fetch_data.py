@@ -294,6 +294,8 @@ def fetch_zhaban_pool():
                 "first_seal": str(it.get("fbt") or "").zfill(6),
                 "break_cnt": it.get("zbc") or 0,
                 "lianban": it.get("lbc") or 0,
+                "fund_yi": round(float(it.get("fund") or 0) / 1e8, 2),
+                "_ltsz": float(it.get("ltsz") or 0),
                 "reason": _classify(it),
             })
         except Exception:
@@ -355,9 +357,71 @@ def fetch_zhaban_pool():
                 "first_seal": str(it.get("fbt") or "").zfill(6),
                 "break_cnt": it.get("zbc") or 0,
                 "lianban": it.get("lbc") or 0,
+                "fund_yi": round(float(it.get("fund") or 0) / 1e8, 2),
+                "_ltsz": float(it.get("ltsz") or 0),
+                "days": (it.get("zttj") or {}).get("days"),
+                "boards": (it.get("zttj") or {}).get("ct"),
             })
         except Exception:
             continue
+
+    # 补充总市值 / 流通市值 / 上市日期（批量取价）
+    try:
+        _secs = []
+        for z in zt_list:
+            c = z["code"]
+            mkt = "1" if c.startswith("6") else "0"
+            _secs.append(f"{mkt}.{c}")
+        _cap = {}
+        for i in range(0, len(_secs), 50):
+            chunk = _secs[i:i + 50]
+            rr = requests.get(
+                "https://push2.eastmoney.com/api/qt/ulist.np/get",
+                params={"secids": ",".join(chunk), "fields": "f12,f13,f20,f21,f26",
+                        "fltt": 2, "invt": 2},
+                headers={"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"},
+                timeout=15, verify=False)
+            for x in ((rr.json() or {}).get("data") or {}).get("diff") or []:
+                _cap[str(x.get("f12"))] = x
+        for z in zt_list:
+            x = _cap.get(z["code"]) or {}
+            mv = float(x.get("f20") or 0) / 1e8
+            fmv = float(x.get("f21") or 0) / 1e8
+            z["mv_yi"] = round(mv, 1) if mv > 0 else None
+            z["float_mv_yi"] = round(fmv, 1) if fmv > 0 else None
+            z["float_pct"] = round(fmv / mv * 100, 1) if (mv > 0 and fmv > 0) else None
+            _fz = z.get("_ltsz") or (z.get("float_mv_yi") or 0) * 1e8
+            z["seal_pct"] = round(z["fund_yi"] * 1e8 / _fz * 100, 2) if (_fz > 0 and z.get("fund_yi")) else None
+            z.pop("_ltsz", None)
+            ld = str(x.get("f26") or "").strip()
+            z["list_date"] = (f"{ld[:4]}-{ld[4:6]}-{ld[6:8]}" if len(ld) == 8 else (ld or None))
+        print(f"  [OK] 涨停明细补充市值/上市日期 {sum(1 for z in zt_list if z.get('mv_yi'))} 只")
+    except Exception as _e:
+        print(f"  [WARN] 涨停明细市值补充失败 {type(_e).__name__}")
+
+    # 涨停原因（同花顺涨停池，按代码映射）
+    try:
+        _th = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+               "Referer": "https://data.10jqka.com.cn/"}
+        _reason = {}
+        for _pg in range(1, 4):
+            _rr = requests.get(
+                "https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool",
+                params={"page": _pg, "limit": 200,
+                        "field": "199112,10,9001,330323,330324,330325,9002,330329,133971,133970,1968584,3475914,9003,9004",
+                        "filter": "HS,GEM2STAR", "order_field": "330324", "order_type": "0",
+                        "date": _trade},
+                headers=_th, timeout=15, verify=False)
+            _info = ((_rr.json() or {}).get("data") or {}).get("info") or []
+            if not _info:
+                break
+            for x in _info:
+                _reason[str(x.get("code"))] = (x.get("reason_type") or "").strip()
+        for z in zt_list:
+            z["reason"] = _reason.get(z["code"]) or None
+        print(f"  [OK] 涨停原因 {sum(1 for z in zt_list if z.get('reason'))} 只")
+    except Exception as _e3:
+        print(f"  [WARN] 涨停原因获取失败 {type(_e3).__name__}")
 
     payload = {"date": f"{_trade[:4]}-{_trade[4:6]}-{_trade[6:]}",
                "zt_total": zt_total, "zb_total": zb_total, "dt_total": dt_total,
@@ -481,14 +545,17 @@ def fetch_weipan_cons(limit=400):
 
     # ── 5% 以上涨跌家数 ──
     try:
-        _all_chg = [z["chg"] for z in valid if z.get("chg") is not None]
-        _all_chg += [z["chg"] for z in st_list if z.get("chg") is not None]
+        # 核心口径：剔除 ST（与涨跌家数、区间分布保持一致）
+        def _is_st(z):
+            return "ST" in str(z.get("name", "")).upper()
+        _all_chg = [z["chg"] for z in valid if z.get("chg") is not None and not _is_st(z)]
+        _all_chg += [z["chg"] for z in st_list if z.get("chg") is not None and not _is_st(z)]
         _up5 = sum(1 for c in _all_chg if c >= 5.0)
         _dn5 = sum(1 for c in _all_chg if c <= -5.0)
         _sorted = sorted(_all_chg)
         _med = _sorted[len(_sorted)//2] if len(_sorted) % 2 else (_sorted[len(_sorted)//2-1]+_sorted[len(_sorted)//2])/2
 
-        # 全A算术平均股价（等权，对标通达信 880003）
+        # 全A算术平均股价（每只等权，非 880003 口径）
         def _is_hs(c):
             return not str(c).startswith(("8", "4", "92"))
         _prices = [z["price"] for z in valid
@@ -609,7 +676,10 @@ def fetch_weipan_cons(limit=400):
             pass
 
         with open(os.path.join(DATA_DIR, "breadth5.json"), "w", encoding="utf-8") as f:
+            _up_n = sum(1 for c in _all_chg if c > 0)
+            _dn_n = sum(1 for c in _all_chg if c < 0)
             json.dump({"date": trade_date, "up5": _up5, "down5": _dn5, "n": len(_all_chg),
+                       "up": _up_n, "down": _dn_n,
                        "median_chg": round(_med, 2), "avg_price": _avg_px,
                        "avg_price_simple": _avg_px_simple,
                        "avg_price_simple_chg": _avg_chg_simple,
@@ -1127,7 +1197,8 @@ def fetch_market_breadth():
     if chg is not None:
         code = code.astype(str).str[-6:].str.zfill(6)
 
-    valid = chg.notna()
+    # 核心口径：剔除 ST
+    valid = chg.notna() & ~name.astype(str).str.upper().str.contains("ST", na=False)
     up = int((chg[valid] > 0).sum())
     down = int((chg[valid] < 0).sum())
     flat = int((chg[valid] == 0).sum())
@@ -1169,6 +1240,30 @@ def fetch_market_breadth():
         detail = {"date": trade_date,
                   "up": [_detail(i) for i in chg.index[chg >= lim - 0.15]],
                   "down": [_detail(i) for i in chg.index[chg <= -(lim - 0.15)]]}
+        # 补充市值/上市日期（跌停明细用；涨停明细另有池口径）
+        try:
+            _allr = detail["up"] + detail["down"]
+            _secs = [("1." if z["code"].startswith("6") else "0.") + z["code"] for z in _allr]
+            _cap = {}
+            for _i in range(0, len(_secs), 50):
+                _rr = requests.get("https://push2.eastmoney.com/api/qt/ulist.np/get",
+                                   params={"secids": ",".join(_secs[_i:_i + 50]),
+                                           "fields": "f12,f20,f21,f26", "fltt": 2, "invt": 2},
+                                   headers={"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"},
+                                   timeout=15, verify=False)
+                for x in ((_rr.json() or {}).get("data") or {}).get("diff") or []:
+                    _cap[str(x.get("f12"))] = x
+            for z in _allr:
+                x = _cap.get(z["code"]) or {}
+                mv = float(x.get("f20") or 0) / 1e8
+                fmv = float(x.get("f21") or 0) / 1e8
+                z["mv_yi"] = round(mv, 1) if mv > 0 else None
+                z["float_mv_yi"] = round(fmv, 1) if fmv > 0 else None
+                z["float_pct"] = round(fmv / mv * 100, 1) if (mv > 0 and fmv > 0) else None
+                _ld2 = str(x.get("f26") or "").strip()
+                z["list_date"] = (f"{_ld2[:4]}-{_ld2[4:6]}-{_ld2[6:8]}" if len(_ld2) == 8 else None)
+        except Exception as _e2:
+            print(f"  [WARN] 明细市值补充失败 {type(_e2).__name__}")
         with open(os.path.join(DATA_DIR, "limit_details.json"), "w", encoding="utf-8") as f:
             json.dump(detail, f, ensure_ascii=False)
     except Exception as e:

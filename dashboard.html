@@ -228,8 +228,19 @@ body::after {
 .limit-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border);font-weight:700}
 .limit-modal-body{overflow:auto;padding:4px 14px 14px}
 .limit-table{width:100%;border-collapse:collapse;font-size:13px}
+.limit-modal-body .limit-table{font-size:12.5px}
+.limit-modal-body .limit-table th,.limit-modal-body .limit-table td{padding:6px 6px}
 .limit-table th,.limit-table td{padding:7px 8px;border-bottom:1px solid var(--border);text-align:left}
 .limit-table th{position:sticky;top:0;background:var(--panel);color:var(--dim);font-weight:500}
+.limit-modal-box.limit-xl{width:min(1440px,96vw)!important;max-height:92vh!important}  /* 960×1.5 */
+.limit-modal-box .limit-modal-body{padding-left:0;padding-right:0}
+/* 所有明细弹窗：冻结首行首列 */
+.limit-modal-box .limit-table thead th{position:sticky;top:0;z-index:3;background:var(--panel)}
+.limit-modal-box .limit-table thead th:first-child{left:0;z-index:5}
+.limit-modal-box .limit-table tbody td:first-child{position:sticky;left:0;z-index:2;background:var(--panel);box-shadow:1px 0 0 var(--border)}
+.limit-table td:nth-child(1),.limit-table th:nth-child(1){white-space:nowrap}
+.limit-table td:nth-child(2),.limit-table th:nth-child(2){white-space:nowrap;font-family:Orbitron}
+.limit-table td:nth-child(3),.limit-table th:nth-child(3){white-space:nowrap;max-width:88px;overflow:hidden;text-overflow:ellipsis}
 .limit-stat-btn{cursor:pointer;padding:6px 16px;border:1px solid transparent;border-radius:10px;transition:background .16s ease,border-color .16s ease,transform .16s ease,box-shadow .16s ease}
 .limit-stat-btn:hover{background:rgba(255,255,255,0.05);border-color:var(--border);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.35)}
 .limit-stat-btn:active{transform:translateY(0)}
@@ -470,6 +481,40 @@ function renderTabFreshness(){
   requestAnimationFrame(()=>{const f=el.querySelector('.tab-fresh-fill'); if(f) f.style.width=pct+'%';});
 }
 
+function _sealTxt(r,dstr){
+  const f=r&&r.first_seal; if(!f) return '--';
+  const t=String(f).padStart(6,'0');
+  if(!/^\d{6}$/.test(t)) return '--';
+  const md=(dstr||'').slice(5)||'';
+  return (md?md+' ':'')+t.slice(0,2)+':'+t.slice(2,4)+':'+t.slice(4,6);
+}
+function _remark(r){
+  if(!r.first_seal && r.seal_pct==null) return {txt:'--', tone:'var(--dim)'};
+  const t=String(r.first_seal||'').padStart(6,'0');
+  const hh=/^\d{6}$/.test(t)?parseInt(t.slice(0,2),10):null;
+  const mm=/^\d{6}$/.test(t)?parseInt(t.slice(2,4),10):null;
+  const mins=(hh!=null&&!isNaN(hh))?hh*60+mm:null;
+  const turn=Number(r.turnover)||0, seal=r.seal_pct, lb=Number(r.lianban)||0, bc=Number(r.break_cnt)||0;
+  const tDesc = mins==null?'':mins<=575?'早盘封':mins<=690?'上午封':mins<=870?'午后封':'尾盘封';
+  const tnDesc = turn>=20?'换手极高':turn>=12?'换手偏高':turn>=6?'换手一般':turn>=3?'换手偏低':'换手很低';
+  const sdDesc = seal==null?'':seal>=0.9?'封单很厚':seal>=0.45?'封单偏厚':seal>=0.1?'封单一般':'封单薄';
+  const parts=[tDesc,tnDesc,sdDesc].filter(Boolean);
+  let verdict='', tone='var(--text)';
+  if(mins!=null&&mins>=870){ verdict='尾盘封·看次日溢价'; tone='var(--yellow)'; }
+  else if(turn>=20&&seal!=null&&seal<0.1){ verdict='高换手+薄单·烂板'; tone='var(--down)'; }
+  else if(seal!=null&&seal>=0.9&&mins!=null&&mins<=600&&bc===0){ verdict='早封厚单·结实'; tone='var(--up)'; }
+  else if(bc>=2){ verdict=`开板${bc}次·分歧大`; tone='var(--yellow)'; }
+  else if(lb>=5){ verdict='高位板·防分歧'; tone='var(--yellow)'; }
+  else if(mins!=null&&mins<=600){ verdict='早盘封·情绪好'; tone='var(--up)'; }
+  else { verdict='中性'; }
+  return {txt: parts.join(' + ')+(parts.length?' = ':'')+verdict, tone: tone};
+}
+function _lbTxt(n){
+  if(n==null) return '--';
+  const v=Number(n);
+  if(!v) return '--';
+  return v<=1?'首板':v+'连板';
+}
 async function showLimitDetail(kind){
   let pool=null, detail=null;
   try{
@@ -486,12 +531,11 @@ async function showLimitDetail(kind){
   let rows, bjRows=[], date=detail.date||'', poolUsed=false, poolCount=0;
   if(kind==='up' && pool && (pool.zt_list||[]).length){
     poolUsed=true;
-    rows=(pool.zt_list||[]).slice().sort((a,b)=>(b.chg||0)-(a.chg||0));
-    poolCount=rows.length;
+    const allPool=(pool.zt_list||[]).slice().sort((a,b)=>(b.chg||0)-(a.chg||0));
+    poolCount=allPool.length;
+    rows=allPool.filter(r=>!isBJ(r.code));
+    bjRows=allPool.filter(r=>isBJ(r.code));
     date=pool.date||date;
-    const inPool=new Set(rows.map(r=>String(r.code)));
-    bjRows=((detail.up||[]).filter(r=>isBJ(r.code)&&!inPool.has(String(r.code))))
-      .sort((a,b)=>(b.chg||0)-(a.chg||0));
   } else {
     rows=((kind==='up'?detail.up:detail.down)||[]).slice().sort((a,b)=>{
       const x=a.chg, y=b.chg;
@@ -503,20 +547,32 @@ async function showLimitDetail(kind){
     if(kind==='up'){ bjRows=rows.filter(r=>isBJ(r.code)); rows=rows.filter(r=>!isBJ(r.code)); }
   }
 
+  const styleDate=date||'';
   const title=kind==='up'?'涨停明细':'跌停明细';
-  const tpl=(list)=>`<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>板块</th><th style="text-align:right">现价</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">换手率</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">缩/放量</th></tr></thead><tbody>${list.map(r=>{
+  const tpl=(list)=>`<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>板块</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th>当日首封</th><th>连板</th><th title="近 N 个交易日内出现的涨停板数量，有中断时可看出分歧">近期板数</th><th title="同花顺涨停池给出的涨停原因">封板原因</th><th style="text-align:right">换手</th><th style="text-align:right">总市值(亿)</th><th style="text-align:right">流通市值(亿)</th><th style="text-align:right">流通比例%</th><th>上市日期</th><th style="text-align:right" title="封单金额：涨停价上未成交的买单总额">封板资金(亿)</th><th style="text-align:right" title="封单金额 ÷ 流通市值，衡量封板强度">封单/流通%</th><th style="text-align:right">成交额</th><th>备注</th></tr></thead><tbody>${list.map(r=>{
         const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
         const vp=r.vr!=null?(r.vr-1)*100:null;
         const vt=vp==null?'--':(vp>=0?'放量 +':'缩量 ')+vp.toFixed(0)+'%';
         const vc=vp==null?'':(vp>=0?'up':'down');
-        return `<tr><td>${r.name}</td><td>${r.code}</td><td>${r.industry||r.board||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(2):'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td><td style="text-align:right">${r.turnover!=null?r.turnover.toFixed(2)+'%':'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td class="${vc}" style="text-align:right">${vt}</td></tr>`;
+        const _lb=Number(r.lianban)||0;
+        const _bg=(_lb>=2)?`background:rgba(255,80,90,${(Math.min(_lb,7)*0.055).toFixed(3)});box-shadow:inset 0 0 0 1px rgba(255,80,90,${(Math.min(_lb,7)*0.10).toFixed(3)})`:"";
+        const _cellBg=(_lb>=2)?`background-color:var(--panel);background-image:linear-gradient(rgba(255,80,90,${(Math.min(_lb,7)*0.055).toFixed(3)}),rgba(255,80,90,${(Math.min(_lb,7)*0.055).toFixed(3)}))`:`background-color:var(--panel)`;
+        return `<tr style="${_bg}"><td style="${_cellBg}">${r.name}</td><td>${r.code}</td><td>${r.industry||r.board||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(2):'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td style="text-align:right;white-space:nowrap">${_sealTxt(r,date)}</td><td style="text-align:center;white-space:nowrap">${Number(r.lianban)>=2?`<b style="color:var(--up)">${_lbTxt(r.lianban)}</b>`:_lbTxt(r.lianban)}</td><td style="white-space:nowrap">${(r.days&&r.boards)?`${r.days}天${r.boards}板`:'--'}</td><td title="${r.reason||''}" style="white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis">${r.reason||'--'}</td><td style="text-align:right">${r.turnover!=null?r.turnover.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}</td><td style="text-align:right">${r.float_mv_yi!=null?r.float_mv_yi.toFixed(1):'--'}</td><td style="text-align:right">${r.float_pct!=null?r.float_pct.toFixed(1)+'%':'--'}</td><td style="white-space:nowrap">${r.list_date||'--'}</td><td style="text-align:right">${r.fund_yi!=null?r.fund_yi.toFixed(2):'--'}</td><td style="text-align:right;${r.seal_pct>=1?'color:var(--up);font-weight:700':''}">${r.seal_pct!=null?r.seal_pct.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td>${(()=>{const m=_remark(r);return `<td title="${m.txt}" style="white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;color:${m.tone}">${m.txt}</td>`;})()}</tr>`;
       }).join('')}</tbody></table>`;
 
+  if(kind==='up'){
+    const lb=rows.filter(r=>Number(r.lianban)>=2).sort((a,b)=>Number(b.lianban)-Number(a.lianban));
+    const rest=rows.filter(r=>!(Number(r.lianban)>=2)).sort((a,b)=>(b.chg||0)-(a.chg||0));
+    rows=lb.concat(rest);
+  }
   let body = rows.length ? tpl(rows) : '<div style="padding:24px;color:var(--dim)">暂无明细数据，请重新采集市场宽度</div>';
-  const compose = kind==='up' ? (poolUsed ? `池口径，不含北交所` : `沪深 ${rows.length} / 北交所 ${bjRows.length}`) : '';
+  if(kind==='up' && bjRows.length){
+    body += `<div style="margin:16px 0 6px;font-weight:700;color:var(--accent)">北交所（${bjRows.length}）<span style="font-size:12px;color:var(--dim);font-weight:400;margin-left:8px">30% 涨跌幅，单列不与沪深同口径</span></div>` + tpl(bjRows);
+  }
+  const compose = kind==='up' ? (poolUsed ? `池口径 · 沪深 ${rows.length} / 北交所 ${bjRows.length}` : `沪深 ${rows.length} / 北交所 ${bjRows.length}`) : '快照口径（东财跌停池当日无数据）';
   let m=document.getElementById('limitModal');
   if(!m){m=document.createElement('div');m.id='limitModal';m.className='limit-modal';document.body.appendChild(m);}
-  m.innerHTML=`<div class="limit-modal-box"><div class="limit-modal-head"><span>${title}（${rows.length}）<span style="font-size:12px;color:var(--dim);margin-left:8px">${date}${compose?` · 构成：${compose}`:''}</span></span><button class="rule-btn" onclick="closeLimitDetail()">关闭</button></div><div class="limit-modal-body">${body}</div></div>`;
+  m.innerHTML=`<div class="limit-modal-box limit-xl"><div class="limit-modal-head"><span>${title}（${rows.length}）<span style="font-size:12px;color:var(--dim);margin-left:8px">${date}${compose?` · 构成：${compose}`:''}</span></span><button class="rule-btn" onclick="closeLimitDetail()">关闭</button></div><div class="limit-modal-body">${body}</div></div>`;
   m.style.display='flex';
   m.onclick=e=>{if(e.target===m) closeLimitDetail();};
 }
@@ -674,7 +730,7 @@ async function showZhabanDetail(mode){
   const clsColor=r=>r.indexOf('恶性')>=0?'var(--down)':r.indexOf('良性')>=0?'var(--up)':r.indexOf('被动')>=0?'var(--orange)':'var(--yellow)';
 
   const reseal=(d.reseal||[]).slice().sort((a,b)=>(b.chg||0)-(a.chg||0));
-  const tblTpl=(rows)=>`<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>行业</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">换手率</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">市值(亿)</th><th>首次封板</th><th style="text-align:right">炸板次数</th><th>说明</th></tr></thead><tbody>${rows.map(r=>{
+  const tblTpl=(rows)=>`<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>行业</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">换手</th><th style="text-align:right">成交额</th><th style="text-align:right">市值(亿)</th><th>首次封板</th><th style="text-align:right">炸板次数</th><th>说明</th></tr></thead><tbody>${rows.map(r=>{
         const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
         return `<tr><td>${r.name}</td><td>${r.code}</td><td>${r.industry||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(2):'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.turnover!=null?r.turnover.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td><td style="text-align:right">${r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}</td><td>${fmtT(r.first_seal)}</td><td style="text-align:right">${r.break_cnt??'--'}</td><td style="color:${clsColor(r.reason||'')};font-size:12px">${r.reason||'--'}</td></tr>`;
       }).join('')}</tbody></table>`;
@@ -697,7 +753,7 @@ async function showZhabanDetail(mode){
 
 function showMarketInsight(){
   const d=DATA||{}, b5=d.breadth5||{}, b=DATA.market_breadth||{}, ad=b.advance_decline||{};
-  const n=b5.n, up=ad.latest_up, dn=ad.latest_down;
+  const n=b5.n, up=(b5.up!=null?b5.up:ad.latest_up), dn=(b5.down!=null?b5.down:ad.latest_down);
   const pct=v=>v!=null?v.toFixed(1)+'%':'--';
   const num=v=>v!=null?Number(v).toLocaleString():'--';
   const upPct=(up!=null&&n)?up/n*100:null;
@@ -727,7 +783,7 @@ function showMarketInsight(){
   if(idxChg!=null&&med!=null){
     const gap=med-idxChg;
     if(idxChg>0.5&&med<=0){ core='权重抱团：指数上涨但多数个股下跌，宽基指数被少数权重拉动——不宜追高，需提高对冲严谨度'; coreTone='var(--down)'; }
-    else if(idxChg>0.5&&med>0.3&&upPct!=null&&upPct>60){ core='三档同步向上、且等权高于市值加权——小盘强于权重，属普涨格局；市值加权涨幅最低，说明指数并非由权重股拉动'; coreTone='var(--up)'; }
+    else if(idxChg>0.5&&med>0.3&&upPct!=null&&upPct>60){ core='等权指数涨幅高于市值加权指数，说明行情由中小市值个股驱动，而非权重抱团拉动'; coreTone='var(--up)'; }
     else if(Math.abs(idxChg)<=0.5&&med>0.3){ core='个股独立扩散：指数横盘而中位数明显为正，Alpha 环境友好，增强/中性更容易出超额'; coreTone='var(--up)'; }
     else if(idxChg<-0.5&&med<0){ core='系统性杀跌：流动性收缩，优先降杠杆、控制对冲成本与尾部风险'; coreTone='var(--down)'; }
     else { core=`结构分化：中位数 ${med.toFixed(2)}% vs 中证全指 ${idxChg.toFixed(2)}%（差值 ${gap.toFixed(2)}pp），方向不明确`; }
@@ -752,10 +808,10 @@ function showMarketInsight(){
   let strengthTxt='';
   if(p5!=null){
     const riser=p5+(p2_5||0)+(p0_2||0);
-    if(p5>=10) strengthTxt=`<b>结论</b>：上涨有爆发力，不是微小翻红。<br/><b>数据</b>：涨幅≥5% 的 ${num(bins.gt5)} 家（占全市场 ${pct(p5)}，占上涨个股 ${(p5/Math.max(riser,0.01)*100).toFixed(0)}%）；跌幅≥5% 仅 ${pct(lt5)}。<br/><b>判断</b>：强势票占主导，属有质量的修复`;
+    if(p5>=10) strengthTxt=`<b>结论</b>：上涨有爆发力，不是微小翻红。<br/><b>数据</b>：涨幅≥5% 的 ${num(bins.gt5)} 家（占全市场 ${pct(p5)}，占上涨个股 ${(p5/Math.max(riser,0.01)*100).toFixed(0)}%）；跌幅≤-5% 仅 ${pct(lt5)}。<br/><b>判断</b>：强势票占主导，属有质量的修复`;
     else if(p0_2!=null&&p0_2>Math.max(p2_5||0,p5)) strengthTxt=`上涨个股绝大多数集中在 0~2%（${pct(p0_2)}），属于微弱翻红、弱修复，持续性与爆发力都偏弱`;
     else strengthTxt=`涨幅≥5% 占比 ${pct(p5)}，2~5% 占比 ${pct(p2_5)}，强度中等`;
-    if(lt5!=null&&lt5>3) strengthTxt+=`；跌幅≥5% 占比 ${pct(lt5)}，恐慌杀跌在扩散`;
+    if(lt5!=null&&lt5>3) strengthTxt+=`；跌幅≤-5% 占比 ${pct(lt5)}，恐慌杀跌在扩散`;
   }
 
   // ── 4. 持续性：20D / 60D 新高 ──
@@ -792,11 +848,21 @@ function showMarketInsight(){
     let _ewTxt='';
     if(b5.ew_ret!=null&&idxChg!=null){
       const _eg=b5.ew_ret-idxChg;
-      _ewTxt=`全A等权指数涨幅 ${b5.ew_ret>0?'+':''}${b5.ew_ret.toFixed(2)}% vs 中证全指 ${idxChg>0?'+':''}${idxChg.toFixed(2)}%（差 ${Math.abs(_eg).toFixed(2)}pp）——同口径（均覆盖全部A股）下${Math.abs(_eg)<1?'大小盘风格均衡':_eg>0?'<b style="color:var(--up)">小票占优</b>':'<b style="color:var(--down)">权重占优</b>'}`;
+      _ewTxt=`全A等权指数涨幅 ${b5.ew_ret>0?'+':''}${b5.ew_ret.toFixed(2)}% vs 中证全指 ${idxChg>0?'+':''}${idxChg.toFixed(2)}%（差 ${Math.abs(_eg).toFixed(2)}pp）——两者均为收益指数、同覆盖全部A股，可直接比较`;
     }
-    avgTxt=`加权 ${avg.toFixed(2)} 元 · 平均 ${avgS!=null?avgS.toFixed(2):'--'} 元（算术口径，仅参考）`
-      + `<br/><b style="color:var(--accent)">风格判定</b>：${_gapTxt}`
-      + `<br/><b style="color:var(--accent)">股价体感</b>：${avgTxt}`
+    // 风格判定：算术均价环比 vs 加权均价环比（价格结构口径）
+    const _styleTxt = _gapTxt;
+    // 股价体感：加权均价环比 vs 中位数
+    let _feelTxt='';
+    if(avgChg!=null&&med!=null){
+      const _fg=med-avgChg;
+      const _verdict2 = Math.abs(_fg)<1 ? '价格结构均衡' : _fg>0 ? '低价股强、高价股滞涨' : '高价股强、低价股偏弱';
+      const _vc2 = Math.abs(_fg)<1 ? 'var(--text)' : _fg>0 ? 'var(--up)' : 'var(--down)';
+      _feelTxt=`<b style="color:${_vc2}">${_verdict2}</b> —— 中位数涨幅 ${med>0?'+':''}${med.toFixed(2)}% ${_fg>0.5?'明显高于':_fg<-0.5?'明显低于':'接近'}加权均价环比 ${avgChg>0?'+':''}${avgChg.toFixed(2)}%（两者统计口径不同，仅作方向参考）`;
+    }
+    avgTxt=`加权 ${avg.toFixed(2)} 元 <b style="color:${avgChg==null?'var(--c-axis)':(avgChg>=0?'var(--up)':'var(--down)')}">${avgChg!=null?(avgChg>0?'+':'')+avgChg.toFixed(2)+'%':'--'}</b> · 平均 ${avgS!=null?avgS.toFixed(2):'--'} 元 <b style="color:${avgSc==null?'var(--c-axis)':(avgSc>=0?'var(--up)':'var(--down)')}">${avgSc!=null?(avgSc>0?'+':'')+avgSc.toFixed(2)+'%':'--'}</b>`
+      + (_styleTxt?`<br/><b style="color:var(--accent)">风格判定</b>：${_styleTxt}`:'')
+      + (_feelTxt?`<br/><b style="color:var(--accent)">股价体感</b>：${_feelTxt}`:'')
       + (_ewTxt?`<br/><b style="color:var(--accent)">等权口径对照</b>：${_ewTxt}`:'');
   }
 
@@ -808,11 +874,11 @@ function showMarketInsight(){
       : zb.rate>=20 ? '打板资金亏钱效应明显'
       : '情绪中性';
     let _j6 = '';
-    if(resealRatio!=null&&resealRatio>60) _j6='回封占比高，盘中反复开合、封板质量参差（也可能反映承接较强），次日溢价需观察';
+    if(resealRatio!=null&&resealRatio>60) _j6='回封率高说明炸板后承接充足，但不等同于封板质量强；高回封常伴随分歧加大，仅作情绪参考，不作为 Alpha 环境的判断依据';
     else if(resealRatio!=null&&resealRatio<30) _j6='回封占比低，炸开后多数未能重新封回，谨慎追高';
     else _j6='封板质量中性，结合次日溢价与板块持续性判断';
     ztTxt=`<b>结论</b>：${_c6}。`
-      + `<br/><b>数据</b>：涨停 ${zb.zt_total} 家、炸板 ${zb.zb_total} 家（炸板率 ${pct(zb.rate)}）；涨停中 ${resealN} 家回封（${pct(resealRatio)}）。东财池口径，不含北交所。`
+      + `<br/><b>数据</b>：涨停 ${zb.zt_total} 家、炸板 ${zb.zb_total} 家（炸板率 ${pct(zb.rate)}）；涨停中 ${resealN} 家回封（${pct(resealRatio)}）。东财池口径，含北交所。`
       + `<br/><b>判断</b>：${_j6}。`;
   }
 
@@ -863,12 +929,12 @@ function showMarketInsight(){
       <div style="margin-top:8px"><b style="color:var(--accent)">② 广度</b><br/>${breadthTxt||'--'}</div>
       <div style="margin-top:8px"><b style="color:var(--accent)">③ 强度（涨跌幅区间）</b><br/>${strengthTxt||'--'}<br/><span style="color:var(--dim);font-size:14.5px">&gt;5% ${pct(p5)}｜2~5% ${pct(p2_5)}｜0~2% ${pct(p0_2)}｜-2~0 ${pct(m2_0)}｜-5~-2 ${pct(m5_m2)}｜&lt;-5% ${pct(lt5)}</span></div>
       <div style="margin-top:8px"><b style="color:var(--accent)">④ 持续性（新高占比）</b><br/>${sustainTxt||'--'}</div>
-      <div style="margin-top:8px"><b style="color:var(--accent)">⑤ 平均股价（辅助）</b><br/>${avgTxt||'--'}<br/><span style="font-size:13.5px;color:var(--dim)">备注：判断行情强弱请用<b>加权</b>口径（对齐通达信 880003）；算术平均因茅台等高价股权重过大，仅作结构参考，勿据此判断趋势。</span></div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">⑤ 平均股价（辅助）</b><br/>${avgTxt||'--'}<br/><span style="font-size:13.5px;color:var(--dim)">备注：<b>加权</b>为流通市值加权均价（Σ流通市值÷Σ流通股本，对齐通达信 880003）；<b>算术</b>为每只股票等数量权重，因高价股单价高、涨跌 1 元对均价的拉动远大于低价股，易被少数高价股带偏，仅作结构参考，判断行情强弱请以加权口径为准。</span></div>
       <div style="margin-top:8px"><b style="color:var(--accent)">⑥ 涨跌停 / 炸板</b><br/>${ztTxt||'--'}</div>
       <div style="margin-top:8px"><b style="color:var(--accent)">⑦ PSY</b><br/>${psyTxt||'--'}</div>
       ${histBlock}
       <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--accent);border-radius:8px;background:rgba(0,229,255,0.06)"><b style="color:var(--accent)">情景对照</b><br/>${scenTxt}</div>
-      <div style="margin-top:12px;font-size:13.5px;color:var(--dim);line-height:1.8">口径：中位数为全A涨跌幅中位数；广度含北交所快照；区间分布与≥5%同源；新高来自同花顺排行；平均股价为流通市值加权均价（对齐通达信 880003），剔除北交所；涨停/炸板/回封取东财涨停池（不含北交所）；跌停池缺失时回退快照口径；全A等权指数为自建口径（个股等权、含北交所与 ST），非中证等权指数。<br/>单日指标易被突发扰动欺骗，建议结合连续 3–5 日的序列（中位数、新高占比是否持续抬升）再下结论。</div>
+      <div style="margin-top:12px;font-size:13.5px;color:var(--dim);line-height:1.8">口径：中位数、上涨占比、区间分布、≥5% 一键同源，取全市场快照（<b>剔除 ST、停牌及当日无成交</b>，含北交所）；全A等权指数为自建口径（个股等权、同样剔除 ST，含北交所），非中证官方指数；创新高数据来自同花顺排行；平均股价剔除北交所；涨停/炸板/回封取东财涨停池（含北交所）；跌停池缺失时回退快照口径。<br/>注意：中位数/广度/等权指数均剔除 ST，平均股价剔除北交所；涨停池含北交所（明细单列）——横向对比时留意池子差异。<br/>单日指标易被突发扰动欺骗，建议结合连续 3–5 日的序列（中位数、新高占比是否持续抬升）再下结论。</div>
     </div>`;
 
   let m=document.getElementById('insightModal');
@@ -1324,18 +1390,19 @@ function renderMarketOverview(){
     : _med>0 ? '温和'
     : _med>-0.5 ? '弱' : '极弱';
   const _earnColor = (_earn==='强'||_earn==='较强') ? 'var(--up)' : (_earn==='温和') ? 'var(--yellow)' : (_earn==='--') ? 'var(--c-axis)' : 'var(--down)';
-  html+=`<div class="chart-panel" style="display:flex;flex-direction:row;align-items:flex-start;justify-content:center;gap:6px;padding-top:6px"><div style="flex:1;text-align:center"><div class="chart-title" title="自建指数：全A个股涨跌幅等权平均、按日复利；基点 1000 对应上一交易日；含北交所与 ST，非中证官方指数" style="font-size:12px;line-height:1.15;margin-bottom:2px;white-space:nowrap;cursor:help">全A等权指数</div><div style="font-size:24px;font-weight:700;font-family:Orbitron;line-height:1.1;color:var(--text)">${_ewIdx!=null?_ewIdx.toFixed(1):'--'}</div><div style="font-size:10px;font-family:Orbitron;font-weight:700;white-space:nowrap;line-height:1.15;color:${_ewRet==null?'var(--c-axis)':(_ewRet>=0?'var(--up)':'var(--down)')}">${_ewRet!=null?(_ewRet>0?'+':'')+_ewRet.toFixed(2)+'%':'--'}</div><div style="font-size:10px;color:var(--c-axis)">${_pxDate||''}</div></div><div style="flex:1;text-align:center"><div class="chart-title" style="font-size:13px;line-height:1.15;margin-bottom:2px;white-space:nowrap">中位数涨幅</div><div style="font-size:24px;font-weight:700;font-family:Orbitron;line-height:1.1;color:${_med==null?'var(--text)':(_med>=0?'var(--up)':'var(--down)')}">${_med!=null?(_med>0?'+':'')+_med.toFixed(2)+'%':'--'}</div><div style="font-size:10px;color:var(--c-axis)">当日</div><div style="font-size:11px;color:var(--text);white-space:nowrap">赚钱效应 <b style="color:${_earnColor};font-family:Orbitron">${_earn}</b></div></div><div style="flex:1;text-align:center"><div class="chart-title" style="font-size:13px;line-height:1.15;margin-bottom:2px;white-space:nowrap">平均股价</div><div style="display:flex;gap:10px;justify-content:center;align-items:flex-start"><div title="流通市值加权均价（Σ流通市值÷Σ流通股本），对齐通达信 880003" style="cursor:help"><div style="font-size:22px;font-weight:700;font-family:Orbitron;line-height:1.1;color:var(--text);white-space:nowrap">${_avgPx!=null?_avgPx.toFixed(2):'--'}<span style="font-size:10px;font-weight:400">元</span></div><div style="font-size:10px;color:var(--text)">加权</div><div style="font-size:13px;white-space:nowrap;font-family:Orbitron;font-weight:700;line-height:1.15;color:${_avgChg==null?'var(--c-axis)':(_avgChg>=0?'var(--up)':'var(--down)')}">环比 ${_avgChg!=null?(_avgChg>0?'+':'')+_avgChg.toFixed(2)+'%':'--'}</div></div><div title="算术平均，被高价股拉高，仅作参考" style="cursor:help"><div style="font-size:16px;font-weight:700;font-family:Orbitron;line-height:1.1;color:var(--c-axis);white-space:nowrap">${_b5.avg_price_simple!=null?_b5.avg_price_simple.toFixed(2):'--'}</div><div style="font-size:10px;color:var(--text)">平均</div><div style="font-size:11px;white-space:nowrap;font-family:Orbitron;font-weight:700;line-height:1.15;color:${(_b5.avg_price_simple_chg==null)?'var(--c-axis)':(_b5.avg_price_simple_chg>=0?'var(--up)':'var(--down)')}">环比 ${_b5.avg_price_simple_chg!=null?(_b5.avg_price_simple_chg>0?'+':'')+_b5.avg_price_simple_chg.toFixed(2)+'%':'--'}</div></div></div></div></div>`;
+  html+=`<div class="chart-panel" style="display:flex;flex-direction:row;align-items:flex-start;justify-content:center;gap:6px;padding-top:6px"><div style="flex:1;text-align:center"><div class="chart-title" title="自建指数：全A个股涨跌幅等权平均、按日复利；基点 1000 对应上一交易日；剔除 ST、含北交所，非中证官方指数" style="font-size:12px;line-height:1.15;margin-bottom:2px;white-space:nowrap;cursor:help">全A等权指数</div><div style="font-size:24px;font-weight:700;font-family:Orbitron;line-height:1.1;color:var(--text)">${_ewIdx!=null?_ewIdx.toFixed(1):'--'}</div><div style="font-size:10px;font-family:Orbitron;font-weight:700;white-space:nowrap;line-height:1.15;color:${_ewRet==null?'var(--c-axis)':(_ewRet>=0?'var(--up)':'var(--down)')}">${_ewRet!=null?(_ewRet>0?'+':'')+_ewRet.toFixed(2)+'%':'--'}</div><div style="font-size:10px;color:var(--c-axis)">${_pxDate||''}</div></div><div style="flex:1;text-align:center"><div class="chart-title" style="font-size:13px;line-height:1.15;margin-bottom:2px;white-space:nowrap">中位数涨幅</div><div style="font-size:24px;font-weight:700;font-family:Orbitron;line-height:1.1;color:${_med==null?'var(--text)':(_med>=0?'var(--up)':'var(--down)')}">${_med!=null?(_med>0?'+':'')+_med.toFixed(2)+'%':'--'}</div><div style="font-size:10px;color:var(--c-axis)">${_b5.date||'当日'}</div><div style="font-size:11px;color:var(--text);white-space:nowrap">赚钱效应 <b style="color:${_earnColor};font-family:Orbitron">${_earn}</b></div></div><div style="flex:1;text-align:center"><div class="chart-title" style="font-size:13px;line-height:1.15;margin-bottom:2px;white-space:nowrap">平均股价</div><div style="display:flex;gap:10px;justify-content:center;align-items:flex-start"><div title="流通市值加权均价（Σ流通市值÷Σ流通股本），对齐通达信 880003" style="cursor:help"><div style="font-size:22px;font-weight:700;font-family:Orbitron;line-height:1.1;color:var(--text);white-space:nowrap">${_avgPx!=null?_avgPx.toFixed(2):'--'}<span style="font-size:10px;font-weight:400">元</span></div><div style="font-size:10px;color:var(--text)">加权</div><div style="font-size:13px;white-space:nowrap;font-family:Orbitron;font-weight:700;line-height:1.15;color:${_avgChg==null?'var(--c-axis)':(_avgChg>=0?'var(--up)':'var(--down)')}">环比 ${_avgChg!=null?(_avgChg>0?'+':'')+_avgChg.toFixed(2)+'%':'--'}</div></div><div title="算术平均，被高价股拉高，仅作参考" style="cursor:help"><div style="font-size:16px;font-weight:700;font-family:Orbitron;line-height:1.1;color:var(--c-axis);white-space:nowrap">${_b5.avg_price_simple!=null?_b5.avg_price_simple.toFixed(2):'--'}</div><div style="font-size:10px;color:var(--text)">平均</div><div style="font-size:11px;white-space:nowrap;font-family:Orbitron;font-weight:700;line-height:1.15;color:${(_b5.avg_price_simple_chg==null)?'var(--c-axis)':(_b5.avg_price_simple_chg>=0?'var(--up)':'var(--down)')}">环比 ${_b5.avg_price_simple_chg!=null?(_b5.avg_price_simple_chg>0?'+':'')+_b5.avg_price_simple_chg.toFixed(2)+'%':'--'}</div></div></div></div></div>`;
   html+=`<div class="chart-panel" style="position:relative;align-items:center;justify-content:center;display:flex;flex-direction:column"><div class="chart-title" style="position:absolute;left:14px;top:8px;margin:0">市场拥挤度</div><div style="font-size:24px;line-height:1.1;font-family:Orbitron;font-weight:700;color:${crowdOv>40?'var(--red)':crowdOv>30?'var(--orange)':'var(--green)'}">${crowdOv!=null?crowdOv.toFixed(1)+'%':'--'}</div><div style="font-size:10px;color:var(--c-axis);margin-top:0">前5%个股成交占比</div></div>`;
 
   const ls=mb.limit_stats||{};
   const ad=mb.advance_decline||{};
-  html+=`<div class="chart-panel"><div class="chart-title" title="涨停/跌停/炸板/回封统一取东财池口径（收盘价=涨停价且封单存在）；池缺失（如跌停池）时回退快照；北交所不在池内">涨跌停板统计</div><div style="display:flex;gap:10px;align-items:center;justify-content:center;flex:1"><div class="limit-stat-btn stat-btn" onclick="showLimitDetail('up')" title="点击查看涨停明细" style="text-align:center"><div style="color:var(--up);font-size:20px;font-weight:800;font-family:Orbitron;line-height:1.1">${(DATA.zhaban&&DATA.zhaban.zt_total)?DATA.zhaban.zt_total:(ls.latest_limit_up??'--')}</div><div style="color:var(--text);font-size:10px;font-weight:700">涨停</div><div style="font-size:9px;color:var(--c-axis)">5日均 ${(DATA.zhaban&&DATA.zhaban.zt_ma5!=null)?DATA.zhaban.zt_ma5:(ls.limit_up_ma5??'--')}</div></div><div style="display:flex;flex-direction:column;gap:5px"><div class="limit-stat-btn stat-btn" onclick="showZhabanDetail()" title="东财池口径：涨停 ${(DATA.zhaban&&DATA.zhaban.zt_total)||'--'} / 炸板 ${(DATA.zhaban&&DATA.zhaban.zb_total)||'--'}，与左侧快照口径略有差异" style="text-align:center;padding:2px 10px;font-size:11px;color:var(--text);white-space:nowrap;line-height:1.35"><span style="color:var(--up);font-weight:700;font-family:Orbitron">${(DATA.zhaban&&DATA.zhaban.rate!=null)?DATA.zhaban.rate.toFixed(1)+'%':'--'}</span> 炸板率</div><div class="limit-stat-btn stat-btn" onclick="showZhabanDetail('reseal')" title="点击查看回封明细" style="text-align:center;padding:2px 10px;font-size:11px;color:var(--text);white-space:nowrap;line-height:1.35"><span style="color:var(--up);font-weight:700;font-family:Orbitron">${(DATA.zhaban&&DATA.zhaban.reseal)?DATA.zhaban.reseal.length:'--'}</span> 回封</div></div><div class="limit-stat-btn stat-btn" onclick="showLimitDetail('down')" title="点击查看跌停明细" style="text-align:center"><div style="color:var(--down);font-size:20px;font-weight:800;font-family:Orbitron;line-height:1.1">${(DATA.zhaban&&DATA.zhaban.dt_total)?DATA.zhaban.dt_total:(ls.latest_limit_down??'--')}</div><div style="color:var(--text);font-size:10px;font-weight:700">跌停</div><div style="font-size:9px;color:var(--c-axis)">5日均 ${(DATA.zhaban&&DATA.zhaban.dt_ma5!=null)?DATA.zhaban.dt_ma5:(ls.limit_down_ma5??'--')}</div></div></div></div>`;
-  const _udTotal=(ad.latest_up||0)+(ad.latest_down||0);
-  const _udPct=((ad.latest_up!=null)&&(_b5.n||_udTotal))?(ad.latest_up)/(_b5.n||_udTotal)*100:null;
+  html+=`<div class="chart-panel"><div class="chart-title" title="涨停/跌停/炸板/回封统一取东财池口径（收盘价=涨停价且封单存在）；池缺失（如跌停池）时回退快照；池内含北交所（明细单列）">涨跌停板统计</div><div style="display:flex;gap:10px;align-items:center;justify-content:center;flex:1"><div class="limit-stat-btn stat-btn" onclick="showLimitDetail('up')" title="点击查看涨停明细" style="text-align:center"><div style="color:var(--up);font-size:20px;font-weight:800;font-family:Orbitron;line-height:1.1">${(DATA.zhaban&&DATA.zhaban.zt_total)?DATA.zhaban.zt_total:(ls.latest_limit_up??'--')}</div><div style="color:var(--text);font-size:10px;font-weight:700">涨停</div><div style="font-size:9px;color:var(--c-axis)">5日均 ${(DATA.zhaban&&DATA.zhaban.zt_ma5!=null)?DATA.zhaban.zt_ma5:(ls.limit_up_ma5??'--')}</div></div><div style="display:flex;flex-direction:column;gap:5px"><div class="limit-stat-btn stat-btn" onclick="showZhabanDetail()" title="东财池口径：涨停 ${(DATA.zhaban&&DATA.zhaban.zt_total)||'--'} / 炸板 ${(DATA.zhaban&&DATA.zhaban.zb_total)||'--'}，与左侧快照口径略有差异" style="text-align:center;padding:2px 10px;font-size:11px;color:var(--text);white-space:nowrap;line-height:1.35"><span style="color:var(--up);font-weight:700;font-family:Orbitron">${(DATA.zhaban&&DATA.zhaban.rate!=null)?DATA.zhaban.rate.toFixed(1)+'%':'--'}</span> 炸板率</div><div class="limit-stat-btn stat-btn" onclick="showZhabanDetail('reseal')" title="点击查看回封明细" style="text-align:center;padding:2px 10px;font-size:11px;color:var(--text);white-space:nowrap;line-height:1.35"><span style="color:var(--up);font-weight:700;font-family:Orbitron">${(DATA.zhaban&&DATA.zhaban.reseal)?DATA.zhaban.reseal.length:'--'}</span> 回封</div></div><div class="limit-stat-btn stat-btn" onclick="showLimitDetail('down')" title="点击查看跌停明细" style="text-align:center"><div style="color:var(--down);font-size:20px;font-weight:800;font-family:Orbitron;line-height:1.1">${(DATA.zhaban&&DATA.zhaban.dt_total)?DATA.zhaban.dt_total:(ls.latest_limit_down??'--')}</div><div style="color:var(--text);font-size:10px;font-weight:700">跌停</div><div style="font-size:9px;color:var(--c-axis)">5日均 ${(DATA.zhaban&&DATA.zhaban.dt_ma5!=null)?DATA.zhaban.dt_ma5:(ls.limit_down_ma5??'--')}</div></div></div></div>`;
+  const _upN=(_b5.up!=null?_b5.up:ad.latest_up), _dnN=(_b5.down!=null?_b5.down:ad.latest_down);
+  const _udTotal=(_upN||0)+(_dnN||0);
+  const _udPct=((_upN!=null)&&(_b5.n||_udTotal))?(_upN)/(_b5.n||_udTotal)*100:null;
   const _p5=(_up5!=null&&_b5.n)?_up5/_b5.n*100:null;
-  const _dnPct=((ad.latest_down!=null)&&(_b5.n||_udTotal))?(ad.latest_down)/(_b5.n||_udTotal)*100:null;
+  const _dnPct=((_dnN!=null)&&(_b5.n||_udTotal))?(_dnN)/(_b5.n||_udTotal)*100:null;
   const _p5d=(_dn5!=null&&_b5.n)?_dn5/_b5.n*100:null;
-  html+=`<div class="chart-panel" style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:22px"><div class="chart-title" style="position:absolute;left:12px;top:6px;margin:0;font-size:12px">${_b5.n?_b5.n+'家':''}A股涨跌明细</div><div style="display:flex;gap:16px;justify-content:center"><div style="min-width:150px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span style="color:var(--text)">上涨</span><span style="font-family:Orbitron;font-weight:700;color:var(--up)">${ad.latest_up??'--'}家 占比 ${_udPct!=null?_udPct.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">上涨≥5%</span><span style="font-family:Orbitron;font-weight:700;color:var(--up)">${_up5!=null?_up5:'--'}家 ${_p5!=null?_p5.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">创5日新高</span><span style="font-family:Orbitron;font-weight:700;color:var(--up)">${_b5.hi5!=null?_b5.hi5:'--'}家 ${_hi5P!=null?_hi5P.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">创20日新高</span><span style="font-family:Orbitron;font-weight:700;color:var(--up)">${_b5.hi20!=null?_b5.hi20:'--'}家 ${_hi20P!=null?_hi20P.toFixed(1)+'%':'--'}</span></div></div><div style="min-width:150px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span style="color:var(--text)">下跌</span><span style="font-family:Orbitron;font-weight:700;color:var(--down)">${ad.latest_down??'--'}家 占比 ${_dnPct!=null?_dnPct.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">下跌≥5%</span><span style="font-family:Orbitron;font-weight:700;color:var(--down)">${_dn5!=null?_dn5:'--'}家 ${_p5d!=null?_p5d.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">创5日新低</span><span style="font-family:Orbitron;font-weight:700;color:var(--down)">${_b5.lo5!=null?_b5.lo5:'--'}家 ${_lo5P!=null?_lo5P.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">创20日新低</span><span style="font-family:Orbitron;font-weight:700;color:var(--down)">${_b5.lo20!=null?_b5.lo20:'--'}家 ${_lo20P!=null?_lo20P.toFixed(1)+'%':'--'}</span></div></div></div></div>`;
+  html+=`<div class="chart-panel" style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:22px"><div class="chart-title" style="position:absolute;left:12px;top:6px;margin:0;font-size:12px">${_b5.n?_b5.n+'家':''}A股涨跌明细</div><div style="display:flex;gap:16px;justify-content:center"><div style="min-width:150px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span style="color:var(--text)">上涨</span><span style="font-family:Orbitron;font-weight:700;color:var(--up)">${_upN??'--'}家 占比 ${_udPct!=null?_udPct.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">上涨≥5%</span><span style="font-family:Orbitron;font-weight:700;color:var(--up)">${_up5!=null?_up5:'--'}家 ${_p5!=null?_p5.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">创5日新高</span><span style="font-family:Orbitron;font-weight:700;color:var(--up)">${_b5.hi5!=null?_b5.hi5:'--'}家 ${_hi5P!=null?_hi5P.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">创20日新高</span><span style="font-family:Orbitron;font-weight:700;color:var(--up)">${_b5.hi20!=null?_b5.hi20:'--'}家 ${_hi20P!=null?_hi20P.toFixed(1)+'%':'--'}</span></div></div><div style="min-width:150px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span style="color:var(--text)">下跌</span><span style="font-family:Orbitron;font-weight:700;color:var(--down)">${_dnN??'--'}家 占比 ${_dnPct!=null?_dnPct.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">下跌≥5%</span><span style="font-family:Orbitron;font-weight:700;color:var(--down)">${_dn5!=null?_dn5:'--'}家 ${_p5d!=null?_p5d.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">创5日新低</span><span style="font-family:Orbitron;font-weight:700;color:var(--down)">${_b5.lo5!=null?_b5.lo5:'--'}家 ${_lo5P!=null?_lo5P.toFixed(1)+'%':'--'}</span></div><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:var(--text)">创20日新低</span><span style="font-family:Orbitron;font-weight:700;color:var(--down)">${_b5.lo20!=null?_b5.lo20:'--'}家 ${_lo20P!=null?_lo20P.toFixed(1)+'%':'--'}</span></div></div></div></div>`;
   html+='</div>';
 
   const ms=d.market_summary;
