@@ -2475,6 +2475,20 @@ def fetch_all():
         print(f"  [ERR] 微盘400 成分失败: {e}")
         results["failed"].append("weipan_cons")
 
+    # ── 8.66 站上 MA60 家数（市场温度）──
+    try:
+        import subprocess
+        import sys as _sys
+        _ma = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fetch_ma60.py")
+        _rr = subprocess.run([_sys.executable, _ma], capture_output=True, text=True, timeout=600)
+        _line = (_rr.stdout or "").strip().splitlines()
+        if _line:
+            print("  " + _line[-1])
+        results["success"].append("ma60")
+    except Exception as e:
+        print(f"  [ERR] MA60 统计失败: {e}")
+        results["failed"].append("ma60")
+
     # ── 8.7 市值结构时序 ──
     try:
         cap_df = fetch_cap_structure()

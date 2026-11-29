@@ -347,6 +347,7 @@ async function loadData(){
     try{ const rs=await fetch('data/st_board.json?t='+Date.now(),{cache:'no-store'}); if(rs.ok) DATA.st_board=await rs.json(); }catch(e){}
     try{ const rz=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'}); if(rz.ok) DATA.zhaban=await rz.json(); }catch(e){}
     try{ const rb5=await fetch('data/breadth5.json?t='+Date.now(),{cache:'no-store'}); if(rb5.ok) DATA.breadth5=await rb5.json(); }catch(e){}
+    try{ const rm6=await fetch('data/ma60.json?t='+Date.now(),{cache:'no-store'}); if(rm6.ok) DATA.ma60=await rm6.json(); }catch(e){}
     renderAll();
     (function(){
       const b=document.getElementById('intradayBadge');
@@ -416,6 +417,58 @@ function makeLineChart(domId, series, title, grid){
         lineStyle:{...(s.lineStyle||{}),color:col,width:(s.lineStyle&&s.lineStyle.width)||2},
         itemStyle:{...(s.itemStyle||{}),color:col}};
     }),
+  });
+  window.addEventListener('resize',()=>c.resize());
+}
+
+function makeStackAreaChart(domId, dates, seriesDefs, unit, legendOrder, totals, fullDates, isPct){
+  const dom=document.getElementById(domId);
+  if(!dom||!dates.length||!seriesDefs.length) return;
+  const c=echarts.init(dom);
+  c.setOption({
+    tooltip:{trigger:'axis',axisPointer:{type:'cross'},
+      formatter:ps=>{
+        if(!ps||!ps.length) return '';
+        const i=ps[0].dataIndex, d=(fullDates&&fullDates[i])||dates[i];
+        const get=n=>{const p=ps.find(x=>x.seriesName===n); return p?Number(p.value)||0:0;};
+        const up=get('收盘价 ≥ MA'+maAnchor), dn=get('收盘价 < MA'+maAnchor);
+        if(isPct){
+          return `<div style="font-weight:600;margin-bottom:4px">${d}</div>`
+            +`<div>收盘价 ≥ MA${maAnchor}：<b style="color:#ff3d4f">${up.toFixed(1)}%</b></div>`
+            +`<div>收盘价 < MA${maAnchor}：<b style="color:#00e676">${dn.toFixed(1)}%</b></div>`;
+        }
+        const tot=(totals&&totals[i])||(up+dn);
+        const pu=tot?(up/tot*100).toFixed(1):'--';
+        const pd=tot?(dn/tot*100).toFixed(1):'--';
+        const _gcd=(x,y)=>{let a=Math.abs(x),b=Math.abs(y);while(b){const t=b;b=a%b;a=t;}return a||1;};
+        let ratio='--';
+        if(up>0&&dn>0){
+          // 先折算成百分制整数，再按最大公约数化简
+          let _a=Math.round(up/(up+dn)*100);
+          let _b=100-_a;
+          if(_a===0) _a=1;
+          if(_b===0) _b=1;
+          const _g=_gcd(_a,_b);
+          ratio=`${_a/_g} : ${_b/_g}（${(up/dn*100).toFixed(2)}%）`;
+        } else if(up>0){ ratio='全荣'; } else if(dn>0){ ratio='全枯'; }
+        return `<div style="font-weight:600;margin-bottom:4px">${d}</div>`
+          +`<div>收盘价 ≥ MA${maAnchor}：<b style="color:#ff3d4f">${up}</b> 家（${pu}%）</div>`
+          +`<div>收盘价 < MA${maAnchor}：<b style="color:#00e676">${dn}</b> 家（${pd}%）</div>`
+          +`<div>荣/枯比例：<b>${ratio}</b></div>`
+          +`<div>总家数：${tot}</div>`;
+      }},
+    legend:{bottom:0,textStyle:{color:CS('--c-text-chart'),fontSize:10},data:legendOrder||seriesDefs.map(s=>s.name)},
+    grid:{left:64,right:30,top:24,bottom:52},
+    xAxis:{type:'category',data:dates,axisLine:{lineStyle:{color:CS('--c-axis-line')}},axisLabel:{color:CS('--c-axis'),hideOverlap:true}},
+    yAxis:{type:'value',name:unit||'',max:isPct?100:null,splitLine:{lineStyle:{color:CS('--c-axis-line')}},axisLabel:{color:CS('--c-axis')}},
+    series:seriesDefs.map(s=>({
+      name:s.name,type:'line',stack:'total',smooth:true,
+      showSymbol:dates.length<=30,symbolSize:5,
+      lineStyle:{color:s.color,width:1.5},
+      itemStyle:{color:s.color},
+      areaStyle:{opacity:s.opacity||0.6},
+      data:s.data
+    }))
   });
   window.addEventListener('resize',()=>c.resize());
 }
@@ -2015,14 +2068,19 @@ function renderSentiment(){
   const cr=DATA.market_crowding||{}, crowding=cr.latest_crowding;
 
   const SR=[['1d','当日'],['1w','近一周'],['1m','近一月'],['6m','近6月'],['1y','近1年'],['3y','近3年'],['5y','近5年'],['all','全部']];
-  html+='<div class="nfgj-bar" style="margin-bottom:10px">';
-  html+='<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px">';
-  html+='<span style="color:var(--dim);font-size:12px;margin-right:4px;white-space:nowrap">时间区间</span>';
+  let _rangeBar='<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px">';
+  _rangeBar+='<span style="color:var(--dim);font-size:12px;margin-right:4px;white-space:nowrap">时间区间</span>';
   SR.forEach(([k,label])=>{
     const on=(sentRange===k);
-    html+=`<button class="tab" style="border-radius:6px;padding:4px 12px;font-size:12px;white-space:nowrap;${on?'background:rgba(0,229,255,0.12);color:var(--accent);border-color:var(--accent);':''}" onclick="pickSentRange('${k}')">${label}</button>`;
+    _rangeBar+=`<button class="tab" style="border-radius:6px;padding:4px 12px;font-size:12px;white-space:nowrap;${on?'background:rgba(0,229,255,0.12);color:var(--accent);border-color:var(--accent);':''}" onclick="pickSentRange('${k}')">${label}</button>`;
   });
-  html+='</div></div>';
+  _rangeBar+='</div>';
+  let _maBar='<div style="display:flex;gap:4px;align-items:center;margin-right:8px">';
+  [20,60,120,250].forEach(v=>{
+    const on=(maAnchor===v);
+    _maBar+=`<button class="tab" style="border-radius:6px;padding:4px 10px;font-size:12px;white-space:nowrap;${on?'background:rgba(0,229,255,0.12);color:var(--accent);border-color:var(--accent);':''}" onclick="pickMaAnchor(${v})">MA${v}</button>`;
+  });
+  _maBar+='</div>';
 
   html+='<div class="kpi-grid">';
   if(margin){
@@ -2036,8 +2094,18 @@ function renderSentiment(){
     html+=`<div class="kpi-card"><div class="kpi-label">融资盘成本</div><div class="kpi-value">${mcost.latest_cost?.toFixed(0)||'--'}<span style="font-size:16px"> 点</span></div><div class="kpi-change">上证 ${mcost.latest_index?.toFixed(0)} · 溢价 <span class="${sp>0?'up':sp<0?'down':'flat'}">${sp!=null?(sp>0?'+':'')+sp.toFixed(2)+'%':'--'}</span>${mcost.close_line!=null?' · 平仓线 '+mcost.close_line.toFixed(0):''}</div></div>`;
   }
   html+=`<div class="kpi-card"><div class="kpi-label">市场拥挤度</div><div class="kpi-value" style="color:${crowding>40?'var(--red)':crowding>30?'var(--orange)':'var(--green)'}">${crowding!=null?crowding.toFixed(1)+'%':'--'}</div><div class="kpi-change">前5%个股成交占比</div></div>`;
+  const _masAll=(DATA.ma60&&DATA.ma60.mas)||{};
+  const _m60=_masAll[String(maAnchor)]||DATA.ma60;
+  if(_m60&&_m60.above!=null){
+    const _p=_m60.pct||0;
+    const _tone=_p>=60?'up':_p<=40?'down':'flat';
+    const _h=(_m60.hist||[]).slice(-3).map(x=>x.above);
+    const _trend=(_h.length>=2)?(_h[_h.length-1]-_h[0]):null;
+    html+=`<div class="kpi-card"><div class="kpi-label" title="市场温度：全市场收盘价站上60日均线的个股数量占总数的比例，>60% 偏热、<40% 偏冷">市场温度</div><div class="kpi-value" style="color:var(--${_tone})">${_m60.above}<span style="font-size:14px;color:var(--dim)"> / ${_m60.total}</span></div><div class="kpi-change">站上 MA${maAnchor} 占比 <b class="${_tone}">${_p.toFixed(1)}%</b>${_trend!=null?` · 近${_h.length}日 ${_trend>=0?'+':''}${_trend} 家`:''} · ${_m60.date}</div></div>`;
+  }
   html+='</div>';
 
+  html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">荣枯线时序（收盘价 ≥ MA'+maAnchor+' 的家数 vs &lt; MA'+maAnchor+' 的家数）'+_maBar+_rangeBar+'</div><div class="chart-box" style="height:260px" id="chart_ma60"></div><div style="font-size:12px;color:var(--dim);margin:10px 0 0">标准化荣枯线时序（堆叠占比 %，红=站上、绿=跌破，中线即 50% 枯荣分界）</div><div class="chart-box" style="height:180px;margin-top:2px" id="chart_ma60_pct"></div></div></div>';
   html+='<div class="chart-grid" style="grid-template-columns:1fr">';
   html+='<div class="chart-panel full"><div class="chart-title">融资余额走势（沪深合计 / 沪市 / 深市）</div><div class="chart-box" style="height:260px" id="chart_margin_trend"></div></div>';
   html+='</div>';
@@ -2084,6 +2152,21 @@ function renderSentiment(){
 
 function initSentimentCharts(){
   const sent=DATA.sentiment||{}, margin=sent.margin_balance;
+  const _mas6=(DATA.ma60&&DATA.ma60.mas)||{};
+  const _m6=_mas6[String(maAnchor)]||DATA.ma60;
+  if(_m6&&(_m6.hist||[]).length){
+    const _w6={'1d':1,'1w':5,'1m':21,'6m':121,'1y':242,'3y':726,'5y':1210}[sentRange];
+    const _h=(_w6?_m6.hist.slice(-_w6):_m6.hist);
+    const _fmtD=_h.length>180?x=>x.date.slice(2):x=>x.date.slice(5);
+    makeStackAreaChart('chart_ma60', _h.map(_fmtD), [
+      {name:'收盘价 < MA'+maAnchor, data:_h.map(x=>Math.max(0,(x.total||_m6.total||0)-x.above)), color:CS('--down'), opacity:0.35},
+      {name:'收盘价 ≥ MA'+maAnchor, data:_h.map(x=>x.above), color:CS('--up'), opacity:0.75}
+    ], '家', ['收盘价 ≥ MA'+maAnchor,'收盘价 < MA'+maAnchor], _h.map(x=>x.total||_m6.total||0), _h.map(x=>x.date));
+    makeStackAreaChart('chart_ma60_pct', _h.map(_fmtD), [
+      {name:'收盘价 < MA'+maAnchor, data:_h.map(x=>+(100-(x.pct||0)).toFixed(1)), color:CS('--down'), opacity:0.35},
+      {name:'收盘价 ≥ MA'+maAnchor, data:_h.map(x=>x.pct||0), color:CS('--up'), opacity:0.75}
+    ], '%', ['收盘价 ≥ MA'+maAnchor,'收盘价 < MA'+maAnchor], null, _h.map(x=>x.date), true);
+  }
   const _win={'1d':1,'1w':5,'1m':21,'6m':121,'1y':242,'3y':726,'5y':1210}[sentRange];
   const cut=a=>(_win&&Array.isArray(a))?a.slice(-_win):a;
   if(margin&&margin.ts_data){
@@ -2354,7 +2437,9 @@ function initETFCharts(){
 
 /* Tab 6: 宽基 ETF 资金跟踪（ETF总市值 / 指数流通市值，及斜率） */
 let sentRange = 'all';
+let maAnchor = 60;
 function pickSentRange(r){ sentRange=r; renderTab(); }
+function pickMaAnchor(v){ maAnchor=Number(v)||60; renderTab(); }
 let nfgjIdx = 0;
 let nfgjRange = 'all';
 function pickNfgj(i){ nfgjIdx=i; renderTab(); }
