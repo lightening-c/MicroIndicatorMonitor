@@ -218,6 +218,9 @@ body::after {
 .sw-chip.etf{color:var(--accent)}
 .sw-chip.off{opacity:.5;cursor:default;background:transparent}
 .sw-chip.off:hover{border-color:var(--border);color:var(--dim)}
+.sw-sortable th[data-type="num"]{cursor:pointer;user-select:none}
+.sw-sortable th[data-type="num"]:hover{color:var(--accent)}
+.sw-sortable .sort-ind{font-size:10px;color:var(--accent);margin-left:2px}
 .sw-tree .chart-title{font-size:17px}
 .sw-tree .kpi-label{font-size:14px}
 .sw-tree .sw-item{font-size:15px}
@@ -1877,6 +1880,30 @@ function _swModal(title,sub,body,note){
 }
 function closeSwDetail(){const m=document.getElementById('swDetailModal'); if(m) m.style.display='none';}
 
+function _escAttr(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');}
+function _swTable(cols, rows){
+  const head=cols.map(c=>`<th data-type="${c.num?'num':'str'}" style="${c.align?'text-align:right;':''}${c.num?'cursor:pointer;user-select:none;':''}"${c.num?' onclick="sortSwTable(this)"':''}>${c.label}${c.num?'<span class="sort-ind"></span>':''}</th>`).join('');
+  const body=rows.map(r=>'<tr>'+r.map((cell,i)=>{
+    const c=cols[i], v=cell&&cell.v!=null?cell.v:'';
+    const html=cell&&cell.html!=null?cell.html:(cell&&cell.v!=null?cell.v:'--');
+    return `<td data-v="${_escAttr(v)}" style="${c.align?'text-align:right;':''}"${cell&&cell.cls?` class="${cell.cls}"`:''}>${html}</td>`;
+  }).join('')+'</tr>').join('');
+  return `<table class="limit-table sw-sortable"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+function sortSwTable(th){
+  const tbody=th.closest('table').tBodies[0];
+  const idx=[...th.parentNode.children].indexOf(th);
+  const next=th.dataset.dir==='desc'?'asc':'desc';
+  const dir=next==='desc'?-1:1;
+  const rows=[...tbody.rows];
+  const val=r=>{const v=r.cells[idx].dataset.v; if(v==='')return null; const n=Number(v); return isFinite(n)?n:null;};
+  rows.sort((a,b)=>{const x=val(a),y=val(b);if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return dir*(x-y);});
+  [...th.parentNode.children].forEach(h=>{h.dataset.dir='';const s=h.querySelector('.sort-ind');if(s)s.textContent='';});
+  th.dataset.dir=next;
+  const ind=th.querySelector('.sort-ind'); if(ind) ind.textContent=next==='desc'?'▼':'▲';
+  rows.forEach(r=>tbody.appendChild(r));
+}
+
 let _swStockMap=null;
 async function _swLoadStockMap(){
   if(_swStockMap) return _swStockMap;
@@ -1895,14 +1922,26 @@ async function showSwCons(code){
   const stocks=Object.keys(map).map(k=>Object.assign({code:k},map[k]))
     .filter(s=>names.indexOf(s.l3)>=0)
     .sort((a,b)=>{const x=a.chg,y=b.chg;if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return y-x;});
-  const rows=stocks.map(r=>{
+  const cols=[{label:'名称'},{label:'代码'},{label:'行业'},{label:'现价',num:1,align:1},{label:'涨跌幅',num:1,align:1},{label:'成交额(亿)',num:1,align:1},{label:'换手率',num:1,align:1},{label:'总市值(亿)',num:1,align:1},{label:'流通市值(亿)',num:1,align:1},{label:'流通比例%',num:1,align:1}];
+  const data=stocks.map(r=>{
     const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
-    return `<tr><td>${r.name||'--'}</td><td>${r.code}</td><td>${r.l3||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(2):'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td><td style="text-align:right">${r.turnover!=null?r.turnover.toFixed(2)+'%':'--'}</td><td style="text-align:right" title="总市值 = 最新价 × 总股本，含限售/非流通股">${r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}</td><td style="text-align:right" title="流通市值 = 最新价 × 流通股本">${r.float_mv_yi!=null?r.float_mv_yi.toFixed(1):'--'}</td><td style="text-align:right" title="流通比例 = 流通市值 ÷ 总市值">${r.float_pct!=null?r.float_pct.toFixed(1)+'%':'--'}</td></tr>`;
-  }).join('');
+    return [
+      {v:r.name||'',html:r.name||'--'},
+      {v:r.code||''},
+      {v:r.l3||'',html:r.l3||'--'},
+      {v:r.price,html:r.price!=null?r.price.toFixed(2):'--'},
+      {v:ch,html:ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--',cls:cc},
+      {v:r.amount_yi,html:r.amount_yi!=null?r.amount_yi.toFixed(2):'--'},
+      {v:r.turnover,html:r.turnover!=null?r.turnover.toFixed(2)+'%':'--'},
+      {v:r.mv_yi,html:r.mv_yi!=null?r.mv_yi.toFixed(1):'--'},
+      {v:r.float_mv_yi,html:r.float_mv_yi!=null?r.float_mv_yi.toFixed(1):'--'},
+      {v:r.float_pct,html:r.float_pct!=null?r.float_pct.toFixed(1)+'%':'--'}
+    ];
+  });
   const body=stocks.length
-    ? `<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>行业</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">换手率</th><th style="text-align:right">总市值(亿)</th><th style="text-align:right">流通市值(亿)</th><th style="text-align:right">流通比例%</th></tr></thead><tbody>${rows}</tbody></table>`
+    ? _swTable(cols,data)
     : '<div style="padding:16px 4px;color:var(--dim)">暂无成分股数据，请先执行一次更新</div>';
-  _swModal(`${node.name} · 成分股（${stocks.length} 家）`, t.trade_date||(t.updated||'').slice(0,10)||'', body, '按涨跌幅降序；口径：申万三级成分股映射，行情取最近收盘快照。');
+  _swModal(`${node.name} · 成分股（${stocks.length} 家）`, t.trade_date||(t.updated||'').slice(0,10)||'', body, '默认按涨跌幅降序，点击数字列标题可切换升降序；口径：申万三级成分股映射，行情取最近收盘快照。');
 }
 
 async function showSwEtf(code){
@@ -1915,14 +1954,22 @@ async function showSwEtf(code){
     }catch(e){}
   }
   list=(list||[]).slice().sort((a,b)=>(b.mv_yi||0)-(a.mv_yi||0));
-  const rows=list.map(r=>{
+  const cols=[{label:'代码'},{label:'名称'},{label:'现价',num:1,align:1},{label:'涨跌幅',num:1,align:1},{label:'成交额(亿)',num:1,align:1},{label:'规模(亿)',num:1,align:1}];
+  const data=list.map(r=>{
     const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
-    return `<tr><td>${r.code||'--'}</td><td>${r.name||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(3):'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td><td style="text-align:right">${r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}</td></tr>`;
-  }).join('');
+    return [
+      {v:r.code||''},
+      {v:r.name||'',html:r.name||'--'},
+      {v:r.price,html:r.price!=null?r.price.toFixed(3):'--'},
+      {v:ch,html:ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--',cls:cc},
+      {v:r.amount_yi,html:r.amount_yi!=null?r.amount_yi.toFixed(2):'--'},
+      {v:r.mv_yi,html:r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}
+    ];
+  });
   const body=list.length
-    ? `<table class="limit-table"><thead><tr><th>代码</th><th>名称</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">规模(亿)</th></tr></thead><tbody>${rows}</tbody></table>`
+    ? _swTable(cols,data)
     : '<div style="padding:16px 4px;color:var(--dim)">暂无该行业 ETF</div>';
-  _swModal(`${node.name} · ETF（${list.length} 只）`, (DATA.sw_tree||{}).trade_date||'', body, '按基金简称关键词映射到申万行业，规模取最新总市值；跨境/宽基 ETF 不计入，个别主题基金归类仅供参考。');
+  _swModal(`${node.name} · ETF（${list.length} 只）`, (DATA.sw_tree||{}).trade_date||'', body, '默认按规模降序，点击数字列标题可切换升降序；按基金简称关键词映射到申万行业，规模取最新总市值；跨境/宽基 ETF 不计入，个别主题基金归类仅供参考。');
 }
 
 async function showSwLimit(code,kind){
@@ -1931,15 +1978,28 @@ async function showSwLimit(code,kind){
   let list=node[up?'limit_list_up':'limit_list_down'];
   if(!Array.isArray(list)) list=await _swLimitFallback(node,kind);
   list=[...list].sort((a,b)=>up?((b.chg||0)-(a.chg||0)):((a.chg||0)-(b.chg||0)));
-  const rows=list.map(r=>{
+  const cols=[{label:'名称'},{label:'代码'},{label:'行业'},{label:'现价',num:1,align:1},{label:'涨跌幅',num:1,align:1},{label:'成交额(亿)',num:1,align:1},{label:'换手率',num:1,align:1},{label:'总市值(亿)',num:1,align:1},{label:'流通市值(亿)',num:1,align:1},{label:'流通比例%',num:1,align:1},{label:'上市日期',align:1}];
+  const data=list.map(r=>{
     const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
-    return `<tr><td style="color:${up?'var(--up)':'var(--down)'}">${r.name||'--'}</td><td>${r.code||'--'}</td><td>${r.industry||r.board||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(2):'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td><td style="text-align:right">${r.turnover!=null?r.turnover.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}</td><td style="text-align:right">${r.float_mv_yi!=null?r.float_mv_yi.toFixed(1):'--'}</td><td style="text-align:right">${r.float_pct!=null?r.float_pct.toFixed(1)+'%':'--'}</td><td style="text-align:right;white-space:nowrap">${r.list_date||'--'}</td></tr>`;
-  }).join('');
+    return [
+      {v:r.name||'',html:`<span style="color:${up?'var(--up)':'var(--down)'}">${r.name||'--'}</span>`},
+      {v:r.code||''},
+      {v:r.industry||r.board||'',html:r.industry||r.board||'--'},
+      {v:r.price,html:r.price!=null?r.price.toFixed(2):'--'},
+      {v:ch,html:ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--',cls:cc},
+      {v:r.amount_yi,html:r.amount_yi!=null?r.amount_yi.toFixed(2):'--'},
+      {v:r.turnover,html:r.turnover!=null?r.turnover.toFixed(2)+'%':'--'},
+      {v:r.mv_yi,html:r.mv_yi!=null?r.mv_yi.toFixed(1):'--'},
+      {v:r.float_mv_yi,html:r.float_mv_yi!=null?r.float_mv_yi.toFixed(1):'--'},
+      {v:r.float_pct,html:r.float_pct!=null?r.float_pct.toFixed(1)+'%':'--'},
+      {v:r.list_date||'',html:r.list_date||'--'}
+    ];
+  });
   const body=list.length
-    ? `<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>行业</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">换手率</th><th style="text-align:right" title="总市值 = 最新价 × 总股本，含限售/非流通股；不是流通市值">总市值(亿)</th><th style="text-align:right" title="流通市值 = 最新价 × 流通股本">流通市值(亿)</th><th style="text-align:right" title="流通比例 = 流通市值 ÷ 总市值">流通比例%</th><th style="text-align:right">上市日期</th></tr></thead><tbody>${rows}</tbody></table>`
+    ? _swTable(cols,data)
     : '<div style="padding:16px 4px;color:var(--dim)">无</div>';
   const raw=up?node.limit_up_raw:node.limit_down_raw;
-  const note=raw!=null&&raw!==list.length?`行业快照统计 ${raw} 家，涨停池明细 ${list.length} 家；按钮与明细均以涨停池为准。`:'口径：东财收盘'+(up?'涨停':'跌停')+'池，行业按申万三级成分股映射。';
+  const note=(raw!=null&&raw!==list.length?`行业快照统计 ${raw} 家，涨停池明细 ${list.length} 家；按钮与明细均以涨停池为准。`:'口径：东财收盘'+(up?'涨停':'跌停')+'池，行业按申万三级成分股映射。')+' 点击数字列标题可切换升降序。';
   _swModal(`${node.name} · ${up?'涨停':'跌停'}明细（${list.length} 家）`, (DATA.sw_tree||{}).trade_date||'', body, note);
 }
 
