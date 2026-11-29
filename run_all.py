@@ -9,6 +9,7 @@ PYTHON = sys.executable
 STEPS = [
     ("采集数据", os.path.join("src", "fetch_data.py")),
     ("ETF资金", os.path.join("src", "fetch_nfgj.py")),
+    ("行业ETF", os.path.join("src", "fetch_etf_industry.py")),
     ("分析引擎", os.path.join("src", "analyze.py")),
     ("构建页面", os.path.join("src", "build_dashboard.py")),
 ]

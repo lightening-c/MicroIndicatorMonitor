@@ -215,6 +215,7 @@ body::after {
 .sw-chip:hover{border-color:var(--accent);color:var(--accent)}
 .sw-chip.up{color:var(--up)}
 .sw-chip.down{color:var(--down)}
+.sw-chip.etf{color:var(--accent)}
 .sw-chip.off{opacity:.5;cursor:default;background:transparent}
 .sw-chip.off:hover{border-color:var(--border);color:var(--dim)}
 .sw-tree .chart-title{font-size:17px}
@@ -1641,7 +1642,7 @@ function renderIndustryIndices(){
     const t=DATA.sw_tree, tot=t.totals||{};
     html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full sw-tree">';
     html+='<div class="chart-title">申万行业分类树（一级 → 二级 → 三级）<button class="rule-btn" onclick="showIndexRule(\'申万行业\')">编制规则</button><button class="rule-btn" style="margin-left:8px" onclick="showIndustryInsight()">数据解读</button><span style="font-size:14px;color:var(--dim);margin-left:8px">'+(t.trade_date||(t.updated||'').slice(0,10))+' · 成分股 '+(tot.stocks||'--')+' 家</span></div>';
-    html+='<div style="font-size:14px;color:var(--dim);margin-bottom:8px">涨跌幅为成分股按总市值加权；点击行逐级下钻，点击「家数 / 涨停 / 跌停」按钮查看成分股与个股明细</div>';
+    html+='<div style="font-size:14px;color:var(--dim);margin-bottom:8px">涨跌幅为成分股按总市值加权；点击行逐级下钻，点击「家数 / 涨停 / 跌停 / ETF」按钮查看成分股、个股与 ETF 明细</div>';
     html+='<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">';
     html+=`<div><div class="kpi-label" style="margin-bottom:6px">一级行业 ${tot.l1||t.l1.length} 个</div><div id="swL1" class="sw-col"></div></div>`;
     html+=`<div><div class="kpi-label" style="margin-bottom:6px">二级行业 ${tot.l2||t.l2.length} 个</div><div id="swL2" class="sw-col"></div></div>`;
@@ -1663,11 +1664,12 @@ function _swRow(it,on,fn,childLabel){
   const n=it.n_stocks!=null?it.n_stocks:'--';
   const lu=it.limit_up!=null?it.limit_up:'--';
   const ld=it.limit_down!=null?it.limit_down:'--';
+  const etfN=it.etf_n!=null?it.etf_n:0;
   const attrs=fn?` onclick="${fn}('${it.code}')"`:' style="cursor:default"';
   const childBtn=(it.n_children&&childLabel&&fn)
     ? `<button class="sw-chip" title="查看本类上市公司" onclick="event.stopPropagation();showSwCons('${it.code}')">${it.n_children} ${childLabel} · ${n} 家</button>`
     : `<button class="sw-chip" title="查看本类上市公司" onclick="event.stopPropagation();showSwCons('${it.code}')">${n} 家</button>`;
-  return `<div class="sw-item${on?' on':''}"${attrs}><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.name}</span><span class="${cls}" style="font-family:Orbitron;font-size:14px">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div><div class="sw-btns">${childBtn}<button class="sw-chip up" title="查看涨停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','up')">涨停 ${lu}</button><button class="sw-chip down" title="查看跌停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','down')">跌停 ${ld}</button></div></div></div>`;
+  return `<div class="sw-item${on?' on':''}"${attrs}><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.name}</span><span class="${cls}" style="font-family:Orbitron;font-size:14px">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div><div class="sw-btns">${childBtn}<button class="sw-chip up" title="查看涨停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','up')">涨停 ${lu}</button><button class="sw-chip down" title="查看跌停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','down')">跌停 ${ld}</button><button class="sw-chip etf" title="查看该行业 ETF" onclick="event.stopPropagation();showSwEtf('${it.code}')">ETF（${etfN}只）</button></div></div></div>`;
 }
 function renderSwCols(){
   const t=DATA.sw_tree; if(!t) return;
@@ -1898,6 +1900,26 @@ async function showSwCons(code){
     ? `<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>行业</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">换手率</th><th style="text-align:right">总市值(亿)</th><th style="text-align:right">流通市值(亿)</th><th style="text-align:right">流通比例%</th></tr></thead><tbody>${rows}</tbody></table>`
     : '<div style="padding:16px 4px;color:var(--dim)">暂无成分股数据，请先执行一次更新</div>';
   _swModal(`${node.name} · 成分股（${stocks.length} 家）`, t.trade_date||(t.updated||'').slice(0,10)||'', body, '按涨跌幅降序；口径：申万三级成分股映射，行情取最近收盘快照。');
+}
+
+async function showSwEtf(code){
+  const node=_swFind(code); if(!node) return;
+  let list=node.etf_list;
+  if(!Array.isArray(list)){
+    try{
+      const r=await fetch('data/etf_industry.json?t='+Date.now(),{cache:'no-store'});
+      if(r.ok){ const d=await r.json(); list=(((d.nodes||{})[code])||{}).list||[]; }
+    }catch(e){}
+  }
+  list=(list||[]).slice().sort((a,b)=>(b.mv_yi||0)-(a.mv_yi||0));
+  const rows=list.map(r=>{
+    const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
+    return `<tr><td>${r.code||'--'}</td><td>${r.name||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(3):'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td><td style="text-align:right">${r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}</td></tr>`;
+  }).join('');
+  const body=list.length
+    ? `<table class="limit-table"><thead><tr><th>代码</th><th>名称</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">规模(亿)</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<div style="padding:16px 4px;color:var(--dim)">暂无该行业 ETF</div>';
+  _swModal(`${node.name} · ETF（${list.length} 只）`, (DATA.sw_tree||{}).trade_date||'', body, '按基金简称关键词映射到申万行业，规模取最新总市值；跨境/宽基 ETF 不计入，个别主题基金归类仅供参考。');
 }
 
 async function showSwLimit(code,kind){

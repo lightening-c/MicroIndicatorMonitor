@@ -62,6 +62,35 @@ def _enrich_sw_tree(data):
           f"跌停 {sum(len(x['limit_list_down']) for x in tree.get('l3', []))}（未匹配 {unmatched}）")
 
 
+def _enrich_sw_etf(data):
+    """把行业 ETF 映射挂到行业树节点，供分类树 ETF 按钮与明细弹窗使用。"""
+    tree = data.get("sw_tree")
+    if not tree:
+        return
+    p = os.path.join(DATA_DIR, "etf_industry.json")
+    if not os.path.exists(p):
+        return
+    with open(p, "r", encoding="utf-8") as f:
+        ei = json.load(f)
+    nodes = {}
+    for lv in ("l1", "l2", "l3"):
+        for n in tree.get(lv, []):
+            nodes[n["code"]] = n
+    hit = 0
+    for code, v in (ei.get("nodes") or {}).items():
+        n = nodes.get(code)
+        if n is None:
+            continue
+        lst = v.get("list") or []
+        n["etf_n"] = len(lst)
+        n["etf_list"] = lst
+        hit += 1
+    for n in nodes.values():
+        n.setdefault("etf_n", 0)
+        n.setdefault("etf_list", [])
+    print(f"[OK] 行业树注入 ETF 映射：{hit} 个节点，匹配 {ei.get('matched', '?')} 只 ETF")
+
+
 def build():
     if not os.path.exists(ANALYSIS_FILE):
         print(f"[WARN] analysis_result.json 不存在，跳过构建")
@@ -71,6 +100,7 @@ def build():
         data = json.load(f)
 
     _enrich_sw_tree(data)
+    _enrich_sw_etf(data)
 
     # Trim time series
     for key in ["major_indices", "broad_indices", "style_indices", "industry_indices"]:
