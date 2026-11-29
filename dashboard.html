@@ -2105,7 +2105,8 @@ function renderSentiment(){
   }
   html+='</div>';
 
-  html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">荣枯线时序（收盘价 ≥ MA'+maAnchor+' 的家数 vs &lt; MA'+maAnchor+' 的家数）'+_maBar+_rangeBar+'</div><div class="chart-box" style="height:260px" id="chart_ma60"></div><div style="font-size:12px;color:var(--dim);margin:10px 0 0">标准化荣枯线时序（堆叠占比 %，红=站上、绿=跌破，中线即 50% 枯荣分界）</div><div class="chart-box" style="height:180px;margin-top:2px" id="chart_ma60_pct"></div></div></div>';
+  html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">荣枯线时序（收盘价 ≥ MA'+maAnchor+' 的家数 vs &lt; MA'+maAnchor+' 的家数）<span style="font-size:11px;color:var(--dim);font-weight:400;margin-left:8px">← → 移动光标（Shift 加速）</span>'+_maBar+_rangeBar+'</div><div class="chart-box" style="height:260px" id="chart_ma60"></div><div style="font-size:12px;color:var(--dim);margin:10px 0 0">标准化荣枯线时序（堆叠占比 %，红=站上、绿=跌破，中线即 50% 枯荣分界）</div><div class="chart-box" style="height:180px;margin-top:2px" id="chart_ma60_pct"></div></div></div>';
+  html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">指数 vs 枯荣线（MA'+maAnchor+' 占比，便于比较）<span style="font-size:12px;color:var(--dim)">指数</span><select id="ma60IdxSel" onchange="pickMaCmpIdx(this.value)" style="background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:12px">'+(DATA.major_indices||[]).map(x=>`<option value="${x.id}" ${String(x.id)===String(maCmpIdx)?'selected':''}>${x.name}</option>`).join('')+'</select></div><div class="chart-box" style="height:240px" id="chart_ma60_cmp"></div></div></div>';
   html+='<div class="chart-grid" style="grid-template-columns:1fr">';
   html+='<div class="chart-panel full"><div class="chart-title">融资余额走势（沪深合计 / 沪市 / 深市）</div><div class="chart-box" style="height:260px" id="chart_margin_trend"></div></div>';
   html+='</div>';
@@ -2157,6 +2158,7 @@ function initSentimentCharts(){
   if(_m6&&(_m6.hist||[]).length){
     const _w6={'1d':1,'1w':5,'1m':21,'6m':121,'1y':242,'3y':726,'5y':1210}[sentRange];
     const _h=(_w6?_m6.hist.slice(-_w6):_m6.hist);
+    window._ma60Len=_h.length; _ma60Cursor=null;
     const _fmtD=_h.length>180?x=>x.date.slice(2):x=>x.date.slice(5);
     makeStackAreaChart('chart_ma60', _h.map(_fmtD), [
       {name:'收盘价 < MA'+maAnchor, data:_h.map(x=>Math.max(0,(x.total||_m6.total||0)-x.above)), color:CS('--down'), opacity:0.35},
@@ -2166,6 +2168,57 @@ function initSentimentCharts(){
       {name:'收盘价 < MA'+maAnchor, data:_h.map(x=>+(100-(x.pct||0)).toFixed(1)), color:CS('--down'), opacity:0.35},
       {name:'收盘价 ≥ MA'+maAnchor, data:_h.map(x=>x.pct||0), color:CS('--up'), opacity:0.75}
     ], '%', ['收盘价 ≥ MA'+maAnchor,'收盘价 < MA'+maAnchor], null, _h.map(x=>x.date), true);
+    const _cmp=(DATA.major_indices||[]).find(x=>String(x.id)===String(maCmpIdx))||(DATA.major_indices||[])[0];
+    if(_cmp&&(_cmp.ts_data||[]).length&&_h.length){
+      const _idxMap={};
+      (_cmp.ts_data||[]).forEach(p=>{_idxMap[p.date]=p.value;});
+      const _ip=_h.map(x=>Object.prototype.hasOwnProperty.call(_idxMap,x.date)?_idxMap[x.date]:null);
+      const _pp=_h.map(x=>x.pct);
+      const _dom=document.getElementById('chart_ma60_cmp');
+      if(_dom){
+        const _c=echarts.init(_dom);
+        _c.setOption({
+          tooltip:{trigger:'axis',axisPointer:{type:'cross'},formatter:ps=>{
+            if(!ps||!ps.length) return '';
+            const i2=ps[0].dataIndex, dd=(_h[i2]&&_h[i2].date)||ps[0].axisValue;
+            const a2=ps.find(x=>x.seriesIndex===0), b2=ps.find(x=>x.seriesIndex===1);
+            let _div='';
+            const j2=Math.max(0,i2-20);
+            const a0=_ip[j2], a1=_ip[i2], p0=_pp[j2], p1=_pp[i2];
+            if(i2-j2>=5 && a0!=null && a1!=null && p0!=null && p1!=null){
+              const dr=(a1/a0-1)*100, dp=p1-p0;
+              let txt='无明显背离', col='#90a4ae';
+              if(dr>1 && dp<-3){ txt='指数走强、占比下滑 —— 权重抱团，广度收缩'; col='#ff8a65'; }
+              else if(dr<-1 && dp>3){ txt='指数走弱、占比回升 —— 个股面先于指数转好'; col='#69f0ae'; }
+              else if(dr>1 && dp>3){ txt='同向走强 —— 指数与广度共振'; col='#ff5c6c'; }
+              else if(dr<-1 && dp<-3){ txt='同向走弱 —— 指数与广度同步回落'; col='#26c281'; }
+              _div=`<div style="margin-top:5px;padding-top:4px;border-top:1px dashed rgba(255,255,255,.15);color:${col};font-size:11.5px">`
+                +`近20日：指数 ${dr>0?'+':''}${dr.toFixed(1)}% ／ 占比 ${dp>0?'+':''}${dp.toFixed(1)}pp<br/>${txt}</div>`;
+            }
+            return `<div style="font-weight:600;margin-bottom:4px">${dd}</div>`
+              +(a2&&a2.value!=null?`<div>${a2.seriesName}：<b>${Number(a2.value).toFixed(2)}</b></div>`:'')
+              +(b2&&b2.value!=null?`<div>收盘价 ≥ MA${maAnchor} 占比：<b style="color:#ffb74d">${Number(b2.value).toFixed(1)}%</b></div>`:'')
+              +_div;
+          }},
+          legend:{bottom:0,textStyle:{color:CS('--c-text-chart'),fontSize:10},data:[_cmp.name,'收盘价 ≥ MA'+maAnchor+' 占比']},
+          grid:{left:64,right:30,top:20,bottom:52},
+          xAxis:{type:'category',data:_h.map(_fmtD),axisLine:{lineStyle:{color:CS('--c-axis-line')}},axisLabel:{color:CS('--c-axis'),hideOverlap:true}},
+          yAxis:[
+            {type:'value',name:'点',scale:true,axisLabel:{color:CS('--c-axis')},splitLine:{lineStyle:{color:CS('--c-axis-line')}}},
+            {type:'value',name:'%',min:0,max:100,axisLabel:{color:CS('--orange'),inside:true},splitLine:{show:false}}
+          ],
+          series:[
+            {name:_cmp.name,type:'line',showSymbol:false,connectNulls:true,data:_ip,lineStyle:{width:1.8,color:CS('--accent')},itemStyle:{color:CS('--accent')}},
+            {name:'收盘价 ≥ MA'+maAnchor+' 占比',type:'line',yAxisIndex:1,showSymbol:false,data:_pp,lineStyle:{width:1.6,color:CS('--orange')},itemStyle:{color:CS('--orange')},areaStyle:{opacity:0.12}}
+          ]
+        });
+        window.addEventListener('resize',()=>_c.resize());
+        // 三图联动：十字光标同步
+        const _syncIds=['chart_ma60','chart_ma60_pct','chart_ma60_cmp'];
+        const _syncIns=_syncIds.map(id=>{const e=document.getElementById(id);return e?echarts.getInstanceByDom(e):null;}).filter(Boolean);
+        if(_syncIns.length>=2) echarts.connect(_syncIns);
+      }
+    }
   }
   const _win={'1d':1,'1w':5,'1m':21,'6m':121,'1y':242,'3y':726,'5y':1210}[sentRange];
   const cut=a=>(_win&&Array.isArray(a))?a.slice(-_win):a;
@@ -2440,6 +2493,24 @@ let sentRange = 'all';
 let maAnchor = 60;
 function pickSentRange(r){ sentRange=r; renderTab(); }
 function pickMaAnchor(v){ maAnchor=Number(v)||60; renderTab(); }
+let maCmpIdx = 'zzall';
+function pickMaCmpIdx(v){ maCmpIdx=v; renderTab(); }
+let _ma60Cursor=null;
+function _ma60Key(e){
+  if(currentTab!==4) return;
+  const len=window._ma60Len||0; if(!len) return;
+  if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight') return;
+  const tag=(e.target&&e.target.tagName)||'';
+  if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA') return;
+  e.preventDefault();
+  const step=e.shiftKey?10:1;
+  if(_ma60Cursor==null||_ma60Cursor>=len) _ma60Cursor=len-1;
+  _ma60Cursor=Math.max(0,Math.min(len-1,_ma60Cursor+(e.key==='ArrowRight'?step:-step)));
+  const el=document.getElementById('chart_ma60'); if(!el) return;
+  const inst=echarts.getInstanceByDom(el); if(!inst) return;
+  inst.dispatchAction({type:'showTip',seriesIndex:1,dataIndex:_ma60Cursor});
+}
+window.addEventListener('keydown',_ma60Key,true);
 let nfgjIdx = 0;
 let nfgjRange = 'all';
 function pickNfgj(i){ nfgjIdx=i; renderTab(); }
