@@ -210,6 +210,13 @@ body::after {
 .sw-item:hover{background:rgba(255,255,255,0.05)}
 .sw-item.on{background:rgba(0,229,255,0.12);color:var(--accent)}
 .sw-meta{font-size:13px;color:var(--dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sw-btns{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
+.sw-chip{background:rgba(255,255,255,0.06);border:1px solid var(--border);color:var(--dim);border-radius:5px;padding:1px 8px;font-size:12px;line-height:1.7;cursor:pointer;font-family:inherit}
+.sw-chip:hover{border-color:var(--accent);color:var(--accent)}
+.sw-chip.up{color:var(--up)}
+.sw-chip.down{color:var(--down)}
+.sw-chip.off{opacity:.5;cursor:default;background:transparent}
+.sw-chip.off:hover{border-color:var(--border);color:var(--dim)}
 .sw-tree .chart-title{font-size:17px}
 .sw-tree .kpi-label{font-size:14px}
 .sw-tree .sw-item{font-size:15px}
@@ -894,12 +901,14 @@ function showMarketInsight(){
   // ── 7.5 连续序列（近 5 日） ──
   const hist=(b5.hist||[]).slice(-5);
   let streakTxt='';
+  let _hiTrend=null;
   if(hist.length){
     const rev=[...hist].reverse();
     let sMed=0; for(const h of rev){ if(h.med!=null&&h.med>0) sMed++; else break; }
     let sB=0; for(const h of rev){ if(h.up_pct!=null&&h.up_pct>60) sB++; else break; }
     const hiArr=hist.map(h=>h.hi20_pct).filter(v=>v!=null);
     const hiD=hiArr.length>=3?(hiArr[hiArr.length-1]-hiArr[hiArr.length-3]):null;
+    _hiTrend=hiD;
     const _c8 = sMed>=3 ? '赚钱效应在积累' : sMed<=1 ? '序列尚短，暂不足以判断趋势' : '赚钱效应偏弱';
     const _j8 = sMed>=3
       ? (hiD!=null&&hiD>0 ? '新高占比同步抬升，赚钱效应向趋势扩散' : '新高占比未同步抬升，持续性仍待观察')
@@ -930,6 +939,44 @@ function showMarketInsight(){
       <div style="margin-top:8px"><b style="color:var(--accent)">③ 强度（涨跌幅区间）</b><br/>${strengthTxt||'--'}<br/><span style="color:var(--dim);font-size:14.5px">&gt;5% ${pct(p5)}｜2~5% ${pct(p2_5)}｜0~2% ${pct(p0_2)}｜-2~0 ${pct(m2_0)}｜-5~-2 ${pct(m5_m2)}｜&lt;-5% ${pct(lt5)}</span></div>
       <div style="margin-top:8px"><b style="color:var(--accent)">④ 持续性（新高占比）</b><br/>${sustainTxt||'--'}</div>
       <div style="margin-top:8px"><b style="color:var(--accent)">⑤ 平均股价（辅助）</b><br/>${avgTxt||'--'}<br/><span style="font-size:13.5px;color:var(--dim)">备注：<b>加权</b>为流通市值加权均价（Σ流通市值÷Σ流通股本，对齐通达信 880003）；<b>算术</b>为每只股票等数量权重，因高价股单价高、涨跌 1 元对均价的拉动远大于低价股，易被少数高价股带偏，仅作结构参考，判断行情强弱请以加权口径为准。</span></div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">⑤-a 风格判定补充（抱团 / 拥挤 / 良性扩散）</b><br/>${(()=>{
+        const _ac=b5.avg_price_chg, _as=b5.avg_price_simple_chg;
+        const g1=(_ac!=null&&_as!=null)?_ac-_as:null;
+        const gapMed=(med!=null&&idxChg!=null)?idxChg-med:null;
+        let v='数据不足', tone='var(--dim)', detail='';
+        if(g1!=null&&gapMed!=null){
+          if(g1>0.5&&gapMed>1){
+            v='警惕抱团行情'; tone='var(--down)';
+            detail=`加权均价环比高于算术 ${g1.toFixed(1)}pp，且中位数（${med.toFixed(2)}%）明显低于指数（${idxChg.toFixed(2)}%），赚钱集中在少数权重股`;
+          } else if((-g1)>2 && _hiTrend!=null && _hiTrend<=0){
+            v='警惕散户情绪脉冲'; tone='var(--yellow)';
+            detail=`算术均价环比高出加权 ${(-g1).toFixed(1)}pp，但20日新高占比未见抬升${upPct!=null?`、广度 ${pct(upPct)}`:''}，小票异动更像短脉冲，持续性弱`;
+          } else if((-g1)>0 && _hiTrend!=null && _hiTrend>0 && upPct!=null && upPct>60){
+            v='良性小票扩散'; tone='var(--up)';
+            detail=`算术跑赢加权 ${(-g1).toFixed(1)}pp，20日新高占比近3日抬升 ${_hiTrend.toFixed(1)}pp、广度维持 ${pct(upPct)}，Alpha 环境友好`;
+          } else if((-g1)>2 && _hiTrend==null){
+            v='待观察（新高序列不足）'; tone='var(--yellow)';
+            detail=`算术均价环比高出加权 ${(-g1).toFixed(1)}pp，但20日新高占比仅${hi20P!=null?pct(hi20P):'--'}、且历史不足3日无法判断是否抬升；需等序列成形后再区分「良性扩散」与「情绪脉冲」`;
+          } else {
+            v='风格中性';
+            detail='三项条件均未明显触发，按广度与新高的序列继续跟踪';
+          }
+        }
+        return `<b style="color:${tone}">${v}</b>${detail?' —— '+detail:''}`;
+      })()}<br/>
+      <span style="font-size:13.5px;color:var(--dim)">判定规则：① 加权均价环比 &gt; 算术均价环比，且中位数显著低于指数涨幅 → 警惕抱团；② 算术大幅跑赢加权，但20日新高占比不抬升、低位股批量异动 → 散户情绪脉冲（持续性弱）；③ 算术环比强、新高占比持续抬升、广度维持高位 → 良性小票扩散。</span></div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">⑤-b 三种行情特征对照</b><br/>
+      <table class="limit-table" style="font-size:13px;margin-top:6px"><thead><tr><th>特征</th><th>机构抱团</th><th>散户拥挤</th><th>良性普涨</th></tr></thead><tbody>
+      <tr><td>等权 vs 市值加权</td><td>等权 ≪ 市值加权</td><td>小票等权脉冲极强</td><td>等权 ≥ 市值加权</td></tr>
+      <tr><td>涨幅中位数</td><td>远低于指数涨幅</td><td>单日冲高、持续性差</td><td>很高，与指数同向</td></tr>
+      <tr><td>新高分布</td><td>集中在少数权重赛道</td><td>分散在低位小票，不持续</td><td>持续抬升、扩散广</td></tr>
+      <tr><td>成交结构</td><td>大单主导、集中在大票</td><td>碎单主导、小票爆量</td><td>大小票同步放量</td></tr>
+      <tr><td>持续性</td><td>可延续数周</td><td>多为 1–3 天脉冲</td><td>可连续多日维持</td></tr>
+      </tbody></table></div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">⑤-c 常见误区</b><br/>
+      <span style="font-size:14px;line-height:1.6">❌ 小票涨 = 散户太多 → <b>不一定</b>：也可能是机构增配小微盘、政策红利或基本面改善，需结合新高序列、资金结构与股东户数判断。<br/>
+      ❌ 抱团 = 一定大跌 → <b>不是</b>：抱团可持续很久，直到筹码松动、机构一致卖出；散户拥挤大多是短脉冲，兑现更快。<br/>
+      ❌ 散户多 = 马上跌 → <b>不是</b>：扎堆小票短期仍可暴涨，只是赔率变差、波动放大，稳健 Alpha 更难做。</span></div>
       <div style="margin-top:8px"><b style="color:var(--accent)">⑥ 涨跌停 / 炸板</b><br/>${ztTxt||'--'}</div>
       <div style="margin-top:8px"><b style="color:var(--accent)">⑦ PSY</b><br/>${psyTxt||'--'}</div>
       ${histBlock}
@@ -948,7 +995,7 @@ function showMarketInsight(){
 (function(){
   let drag=null;
   document.addEventListener('mousedown',e=>{
-    const head=e.target.closest('#insightModal .limit-modal-head');
+    const head=e.target.closest('#insightModal .limit-modal-head,#industryInsightModal .limit-modal-head');
     if(!head||e.target.closest('button')) return;
     const box=head.closest('.limit-modal-box');
     if(!box) return;
@@ -968,8 +1015,9 @@ function showMarketInsight(){
   document.addEventListener('mouseup',()=>{drag=null;});
 })();
 
-function copyInsight(){
-  const m=document.getElementById('insightModal');
+function copyInsight(){ copyInsightFrom('insightModal'); }
+function copyInsightFrom(id){
+  const m=document.getElementById(id);
   if(!m) return;
   const txt=m.querySelector('.limit-modal-body').innerText.trim();
   const done=()=>{ const b=[].slice.call(m.querySelectorAll('.limit-modal-head .rule-btn')).find(x=>x.textContent==='复制'); if(b){ b.textContent='已复制'; setTimeout(()=>{b.textContent='复制';},1200);} };
@@ -985,6 +1033,7 @@ function fallbackCopy(txt,cb){
 }
 
 function closeInsight(){const m=document.getElementById('insightModal'); if(m) m.style.display='none';}
+function closeIndustryInsight(){const m=document.getElementById('industryInsightModal'); if(m) m.style.display='none';}
 
 function closeLimitDetail(){const m=document.getElementById('limitModal'); if(m) m.style.display='none';}
 
@@ -1565,7 +1614,8 @@ function renderIndustryIndices(){
     return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)"><span><span style="display:inline-block;width:26px;color:var(--dim);font-size:12px">${i+1}</span>${s.name}</span><span class="${cls}" style="font-family:Orbitron">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div>`; };
   const iDate=(iis.find(x=>x.latest_date)||{}).latest_date||'';
   const dTag=iDate?`<span style="font-size:12px;color:var(--dim);margin-left:8px">${iDate}</span>`:'';
-  let html='<div class="chart-grid" style="grid-template-columns:1fr 1fr">';
+  let html='<div class="chart-title" style="margin-bottom:8px">行业指数概览<button class="rule-btn" style="margin-left:10px;font-size:12px" onclick="showIndustryInsight()">数据解读</button>'+dTag+'</div>';
+  html+='<div class="chart-grid" style="grid-template-columns:1fr 1fr">';
   html+='<div class="chart-panel"><div class="chart-title">涨幅排名（降序）'+dTag+'</div>';
   desc.forEach((s,i)=>{ html+=rankRow(s,i); });
   html+='</div>';
@@ -1590,8 +1640,8 @@ function renderIndustryIndices(){
   if(DATA.sw_tree){
     const t=DATA.sw_tree, tot=t.totals||{};
     html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full sw-tree">';
-    html+='<div class="chart-title">申万行业分类树（一级 → 二级 → 三级）<button class="rule-btn" onclick="showIndexRule(\'申万行业\')">编制规则</button><span style="font-size:14px;color:var(--dim);margin-left:8px">'+(t.trade_date||(t.updated||'').slice(0,10))+' · 成分股 '+(tot.stocks||'--')+' 家</span></div>';
-    html+='<div style="font-size:14px;color:var(--dim);margin-bottom:8px">涨跌幅为成分股按总市值加权；点击一级、二级行业逐级下钻</div>';
+    html+='<div class="chart-title">申万行业分类树（一级 → 二级 → 三级）<button class="rule-btn" onclick="showIndexRule(\'申万行业\')">编制规则</button><button class="rule-btn" style="margin-left:8px" onclick="showIndustryInsight()">数据解读</button><span style="font-size:14px;color:var(--dim);margin-left:8px">'+(t.trade_date||(t.updated||'').slice(0,10))+' · 成分股 '+(tot.stocks||'--')+' 家</span></div>';
+    html+='<div style="font-size:14px;color:var(--dim);margin-bottom:8px">涨跌幅为成分股按总市值加权；点击行逐级下钻，点击「家数 / 涨停 / 跌停」按钮查看成分股与个股明细</div>';
     html+='<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">';
     html+=`<div><div class="kpi-label" style="margin-bottom:6px">一级行业 ${tot.l1||t.l1.length} 个</div><div id="swL1" class="sw-col"></div></div>`;
     html+=`<div><div class="kpi-label" style="margin-bottom:6px">二级行业 ${tot.l2||t.l2.length} 个</div><div id="swL2" class="sw-col"></div></div>`;
@@ -1613,9 +1663,11 @@ function _swRow(it,on,fn,childLabel){
   const n=it.n_stocks!=null?it.n_stocks:'--';
   const lu=it.limit_up!=null?it.limit_up:'--';
   const ld=it.limit_down!=null?it.limit_down:'--';
-  const child=(it.n_children&&childLabel)?`${it.n_children} ${childLabel} · `:'';
   const attrs=fn?` onclick="${fn}('${it.code}')"`:' style="cursor:default"';
-  return `<div class="sw-item${on?' on':''}"${attrs}><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.name}</span><span class="${cls}" style="font-family:Orbitron;font-size:14px">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div><div class="sw-meta">${child}${n} 家 · 涨停 ${lu} · 跌停 ${ld}</div></div></div>`;
+  const childBtn=(it.n_children&&childLabel&&fn)
+    ? `<button class="sw-chip" title="查看本类上市公司" onclick="event.stopPropagation();showSwCons('${it.code}')">${it.n_children} ${childLabel} · ${n} 家</button>`
+    : `<button class="sw-chip" title="查看本类上市公司" onclick="event.stopPropagation();showSwCons('${it.code}')">${n} 家</button>`;
+  return `<div class="sw-item${on?' on':''}"${attrs}><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.name}</span><span class="${cls}" style="font-family:Orbitron;font-size:14px">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div><div class="sw-btns">${childBtn}<button class="sw-chip up" title="查看涨停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','up')">涨停 ${lu}</button><button class="sw-chip down" title="查看跌停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','down')">跌停 ${ld}</button></div></div></div>`;
 }
 function renderSwCols(){
   const t=DATA.sw_tree; if(!t) return;
@@ -1629,6 +1681,241 @@ function renderSwCols(){
   const selL2=t.l2.find(x=>x.code===swSel.l2&&x.parent===selL1.name);
   const l3s=selL2?_swSort(t.l3.filter(x=>x.parent===selL2.name)):[];
   l3.innerHTML=selL2?(l3s.length?l3s.map(x=>_swRow(x,false,'','')).join(''):'<div style="color:var(--dim);padding:8px">暂无三级数据</div>'):'<div style="color:var(--dim);padding:8px">请选择二级行业</div>';
+}
+
+function showIndustryInsight(){
+  const t=DATA.sw_tree, ii=DATA.industry_indices||[];
+  if(!t) return;
+  const pf=v=>v!=null?(v>0?'+':'')+v.toFixed(2)+'%':'--';
+  const pc=v=>v!=null?v.toFixed(1)+'%':'--';
+  const cl=v=>v>0?'up':v<0?'down':'flat';
+  const cv=it=>it.chg_stock!=null?it.chg_stock:it.chg;
+  const wrap=x=>Object.assign({},x,{v:cv(x)});
+  // ── 一级 ──
+  const l1All=(t.l1||[]).map(wrap);
+  const l1=l1All.filter(x=>x.v!=null).sort((a,b)=>b.v-a.v);
+  const upN=l1.filter(x=>x.v>0).length, dnN=l1.filter(x=>x.v<0).length, flN=l1.length-upN-dnN;
+  const vals=l1.map(x=>x.v);
+  const med=vals.length?(vals.length%2?vals[(vals.length-1)/2]:(vals[vals.length/2-1]+vals[vals.length/2])/2):null;
+  const upRatio=l1.length?upN/l1.length:null;
+  const top3=l1.slice(0,3), bot3=l1.slice(-3).reverse();
+  const missing=l1All.filter(x=>x.v==null).map(x=>x.name);
+
+  // ── 二级 / 三级 ──
+  const l2=(t.l2||[]).map(wrap).filter(x=>x.v!=null);
+  const l3=(t.l3||[]).map(wrap).filter(x=>x.v!=null);
+  const l2Up=l2.filter(x=>x.v>0).length, l3Up=l3.filter(x=>x.v>0).length;
+  const l2pct=l2.length?l2Up/l2.length:null, l3pct=l3.length?l3Up/l3.length:null;
+  const l2Top=[...l2].sort((a,b)=>b.v-a.v).slice(0,3);
+  const l2Bot=[...l2].sort((a,b)=>a.v-b.v).slice(0,3);
+  const l3Top=[...l3].filter(x=>x.n_stocks>=5).sort((a,b)=>b.v-a.v).slice(0,3);
+
+  // ── 涨停 ──
+  const luSum=a=>a.reduce((s,x)=>s+(x.limit_up||0),0);
+  const ztTotal=luSum(l1All);
+  const l1Zt=[...l1All].sort((a,b)=>(b.limit_up||0)-(a.limit_up||0));
+  const l2Zt=[...l2].filter(x=>x.n_stocks>=5).sort((a,b)=>(b.limit_up||0)-(a.limit_up||0));
+
+  // ── 成交额 ──
+  const vols=ii.filter(x=>x.latest_volume!=null).map(x=>({name:x.name,v:x.latest_volume})).sort((a,b)=>b.v-a.v);
+  const volTotal=vols.reduce((s,x)=>s+x.v,0);
+  const top3Share=(volTotal&&vols.length)?vols.slice(0,3).reduce((s,x)=>s+x.v,0)/volTotal:null;
+
+  // ── 动量 ──
+  const m5=ii.filter(x=>x.change_5d!=null), m20=ii.filter(x=>x.change_20d!=null);
+  const m5Up=m5.filter(x=>x.change_5d>0).length, m20Up=m20.filter(x=>x.change_20d>0).length;
+
+  // ── 双口径背离 ──
+  const diverge=l1All.filter(x=>x.chg!=null&&x.chg_stock!=null&&Math.abs(x.chg-x.chg_stock)>=0.8)
+    .sort((a,b)=>Math.abs(b.chg-b.chg_stock)-Math.abs(a.chg-a.chg_stock)).slice(0,4);
+
+  // ── 风格分组（自定义归类）──
+  const groups={
+    '大金融':['银行','非银金融'],
+    '地产链':['房地产','建筑装饰','建筑材料'],
+    '科技成长':['电子','计算机','通信','传媒','电力设备','军工','国防军工','机械设备'],
+    '消费':['食品饮料','家用电器','纺织服饰','商贸零售','社会服务','美容护理','农林牧渔','轻工制造','汽车'],
+    '医药':['医药生物'],
+    '周期资源':['有色金属','煤炭','石油石化','基础化工','钢铁','公用事业','交通运输','环保']
+  };
+  const groupRows=[];
+  for(const g in groups){
+    const arr=l1All.filter(x=>groups[g].indexOf(x.name)>=0&&x.v!=null);
+    if(arr.length) groupRows.push({name:g,avg:arr.reduce((s,x)=>s+x.v,0)/arr.length,up:arr.filter(x=>x.v>0).length,n:arr.length});
+  }
+  groupRows.sort((a,b)=>b.avg-a.avg);
+
+  // ── 核心结论 ──
+  let coreTxt='--', coreTone='var(--text)';
+  if(upRatio!=null&&med!=null){
+    if(upRatio>=0.8&&med>=2){ coreTxt=`行业全面普涨（上涨 ${upN}/${l1.length}，中位数 ${med.toFixed(2)}%），风险偏好显著抬升`; coreTone='var(--up)'; }
+    else if(upRatio>=0.6&&med>0){ coreTxt=`多数行业上涨（${upN}/${l1.length}，中位数 ${med.toFixed(2)}%），结构性回暖`; coreTone='var(--up)'; }
+    else if(upRatio>=0.4){ coreTxt=`行业涨跌分化（上涨 ${upN}/${l1.length}，中位数 ${med.toFixed(2)}%），以轮动为主`; coreTone='var(--yellow)'; }
+    else { coreTxt=`行业普跌（仅 ${upN}/${l1.length} 上涨，中位数 ${med.toFixed(2)}%），防守为主`; coreTone='var(--down)'; }
+  }
+  let concTxt='';
+  if(top3Share!=null){
+    concTxt=`成交额前3行业（${vols.slice(0,3).map(x=>x.name).join('、')}）合计占 ${pc(top3Share*100)}，`
+      +(top3Share>=0.5?'资金高度抱团、行情偏主题':top3Share>=0.35?'资金中度集中':'成交额较为分散、扩散度较好')+'。';
+  }
+  let ztTxt='';
+  const ztTop=l1Zt[0];
+  if(ztTotal>0&&ztTop&&ztTop.limit_up>0){
+    const sh=ztTop.limit_up/ztTotal;
+    ztTxt=`全市场涨停 ${ztTotal} 家，${ztTop.name} 贡献 ${ztTop.limit_up} 家（占 ${pc(sh*100)}），`
+      +(sh>=0.4?'情绪高度集中于单一主线':'涨停分布相对分散')+'。';
+  }
+
+  const row=(x,i)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px dashed var(--border)"><span>${i+1}. ${x.name}${x.n_stocks!=null?`<span style="color:var(--dim);font-size:13px"> · ${x.n_stocks} 家</span>`:''}</span><span class="${cl(x.v)}" style="font-family:Orbitron">${pf(x.v)}</span></div>`;
+  const rowZt=(x,i)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px dashed var(--border)"><span>${i+1}. ${x.name}${x.parent?`<span style="color:var(--dim);font-size:13px"> · ${x.parent}</span>`:''}</span><span style="color:var(--up);font-family:Orbitron">涨停 ${x.limit_up||0}</span></div>`;
+
+  // ── 领涨一级行业的二级结构 ──
+  const kidsOf=name=>(t.l2||[]).filter(x=>x.parent===name).map(wrap).filter(x=>x.v!=null).sort((a,b)=>b.v-a.v);
+  let leadTxt='';
+  const lead=l1[0], weak=l1[l1.length-1];
+  if(lead){
+    const kids=kidsOf(lead.name);
+    if(kids.length){
+      leadTxt=`领涨一级「${lead.name}」内部（${kids.length} 个二级中 ${kids.filter(x=>x.v>0).length} 个上涨）：`+kids.slice(0,3).map(x=>`${x.name} ${pf(x.v)}`).join('、');
+      if(weak&&weak.name!==lead.name){
+        const wk=kidsOf(weak.name);
+        if(wk.length) leadTxt+=`；跌幅居前的「${weak.name}」内部，${wk[0].name} ${pf(wk[0].v)} 相对抗跌`;
+      }
+    }
+  }
+
+  let momTxt='';
+  if(m5.length&&m20.length){
+    const r20=m20Up/m20.length;
+    momTxt=`近5日为正 ${m5Up}/${m5.length} 个一级行业，近20日为正 ${m20Up}/${m20.length} 个；`
+      +(r20>=0.6?'中期动量仍在，当日修复具备延续基础':r20<=0.3?'中期动量偏弱，当日上涨更像超跌反弹':'中期动量分化，尚未形成统一趋势')+'。';
+  }
+
+  let breadthTxt=`一级：上涨 ${upN} / 下跌 ${dnN} / 平盘 ${flN}，中位数 ${med!=null?med.toFixed(2)+'%':'--'}；`
+    +`二级上涨 ${l2Up}/${l2.length}（${pc(l2pct*100)}），三级上涨 ${l3Up}/${l3.length}（${pc(l3pct*100)}）。`;
+  if(l2pct!=null&&l3pct!=null){
+    breadthTxt+=l3pct<l2pct-0.1?'三级上涨占比明显低于二级，说明行业指数涨幅更多由中大型成分股贡献，个股层面未同步扩散。'
+      :l3pct>l2pct?'三级上涨占比高于二级，个股层面比行业指数更活跃，扩散较充分。':'二、三级广度基本一致，扩散程度中性。';
+  }
+
+  const body=`
+    <div style="font-size:18px;line-height:2">
+      <div><b style="color:var(--accent)">① 核心结论</b><br/>
+        <b style="color:${coreTone};font-size:19px">${coreTxt}</b><br/>
+        <span>${concTxt}${ztTxt}</span></div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">② 广度与水线（一级 → 二级 → 三级）</b><br/>
+        <span>${breadthTxt}</span>${momTxt?'<br/><span>'+momTxt+'</span>':''}</div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">③ 一级行业强弱</b><br/>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:4px">
+          <div><div style="font-size:15px;color:var(--dim);margin-bottom:2px">涨幅前三</div>${top3.map(row).join('')}</div>
+          <div><div style="font-size:15px;color:var(--dim);margin-bottom:2px">跌幅前三</div>${bot3.map(row).join('')}</div>
+        </div>
+        ${leadTxt?'<br/><span>'+leadTxt+'。</span>':''}</div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">④ 二级 / 三级结构</b><br/>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:4px">
+          <div><div style="font-size:15px;color:var(--dim);margin-bottom:2px">二级涨幅前三</div>${l2Top.map(row).join('')||'--'}<div style="font-size:15px;color:var(--dim);margin:6px 0 2px">二级跌幅前三</div>${l2Bot.map(row).join('')||'--'}</div>
+          <div><div style="font-size:15px;color:var(--dim);margin-bottom:2px">三级涨幅前三（≥5 家）</div>${l3Top.map(row).join('')||'--'}<div style="font-size:15px;color:var(--dim);margin:6px 0 2px">涨停最多的一级 / 二级</div>${l1Zt.slice(0,2).map(rowZt).join('')}${l2Zt.slice(0,2).map(rowZt).join('')}</div>
+        </div></div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">⑤ 双口径背离与风格分组</b><br/>
+        ${diverge.length?`<span>指数涨跌与成分股加权背离较大：`+diverge.map(x=>`${x.name}（指数 ${pf(x.chg)} / 成分 ${pf(x.chg_stock)}，差 ${(x.chg-x.chg_stock>0?'+':'')+(x.chg-x.chg_stock).toFixed(2)}pp）`).join('；')+`。背离越大，指数越受权重股主导，需结合分量判断真实性。</span>`:'<span>一级行业指数与成分股加权涨跌基本一致，指数未明显失真。</span>'}
+        ${groupRows.length?'<br/><span>风格分组（自定义归类，组内平均）：'+groupRows.map(g=>`<b class="${cl(g.avg)}">${g.name} ${pf(g.avg)}</b>（${g.up}/${g.n} 上涨）`).join('、')+'。</span>':''}</div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">⑥ 机构观点参考（通用框架，非具体研报引用）</b><br/>
+        <span style="font-size:15px;color:var(--dim);line-height:1.8">卖方对行业轮动普遍采用「景气度（盈利预期）× 资金流向 × 拥挤度」三维框架。当涨停与成交额高度集中于少数行业时，多按<b>主题交易</b>处理，重点看能否由三级个股向二级、一级扩散；当行业上涨占比与中位数同步抬升、且三级上涨占比不低于二级时，更接近<b>盈利预期驱动的板块普涨</b>，持续性通常强于脉冲式主题行情。本解读的机构条目匹配需人工复核，观点以原文为准。</span></div>
+      <div style="margin-top:8px"><b style="color:var(--accent)">⑦ 风险跟踪</b><br/>
+        <span style="font-size:15px;line-height:1.8">· 单日普涨（${upN}/${l1.length}）后，跟踪次日广度能否维持 60% 以上、涨停晋级率是否回落；<br/>
+        · 成交额前3占比 ${top3Share!=null?pc(top3Share*100):'--'}，若快速抬升（35% 以上）说明资金向少数行业抱团，需警惕主线退潮后的补跌；<br/>
+        · 若三级上涨占比持续低于二级，说明赚钱效应仅停留在权重股，主题扩散失败；<br/>
+        · 一级行业指数与成分股加权背离较大时，以成分股口径校验指数涨幅的真实性。</span></div>
+      <div style="margin-top:12px;font-size:13.5px;color:var(--dim);line-height:1.8">口径：一级/二级涨跌幅取申万指数实时涨跌，缺失时回退成分股按总市值加权；三级行业申万不提供实时指数，仅有成分股加权涨跌幅。广度按可取得涨跌幅的行业统计${missing.length?'，缺失行业：'+missing.join('、'):''}；成交额取申万一级指数日成交额（亿元）；涨停判定按主板 10%、创业/科创 20%、北交所 30%、ST 5%。风格分组为自定义归类，仅作结构参考。样本日期 ${t.trade_date||(t.updated||'').slice(0,10)||'--'}。</div>
+    </div>`;
+
+  let m=document.getElementById('industryInsightModal');
+  if(!m){m=document.createElement('div');m.id='industryInsightModal';m.className='limit-modal';document.body.appendChild(m);}
+  m.innerHTML=`<div class="limit-modal-box" style="width:min(1440px,96vw);max-height:90vh"><div class="limit-modal-head" style="cursor:move;font-size:16px"><span>行业指数解读<span style="font-size:12px;color:var(--dim);margin-left:8px">${t.trade_date||(t.updated||'').slice(0,10)||''}</span></span><button class="rule-btn" onclick="copyInsightFrom('industryInsightModal')">复制</button><button class="rule-btn" style="margin-left:8px" onclick="closeIndustryInsight()">关闭</button></div><div class="limit-modal-body" style="padding:16px 20px;user-select:text;-webkit-user-select:text">${body}</div></div>`;
+  m.style.display='flex';
+  m.onclick=e=>{if(e.target===m) closeIndustryInsight();};
+}
+
+/* 行业树明细弹窗：子行业 / 涨停 / 跌停，表格样式对齐市场总览「成分股」 */
+function _swFind(code){
+  const t=DATA.sw_tree; if(!t) return null;
+  return (t.l1||[]).find(x=>x.code===code)||(t.l2||[]).find(x=>x.code===code)||(t.l3||[]).find(x=>x.code===code)||null;
+}
+function _swLevelOf(code){
+  const t=DATA.sw_tree||{};
+  if((t.l1||[]).some(x=>x.code===code)) return 1;
+  if((t.l2||[]).some(x=>x.code===code)) return 2;
+  return 3;
+}
+function _swL3Names(node){
+  const t=DATA.sw_tree||{}, lvl=_swLevelOf(node.code);
+  if(lvl===3) return [node.name];
+  if(lvl===2) return (t.l3||[]).filter(x=>x.parent===node.name).map(x=>x.name);
+  const l2s=(t.l2||[]).filter(x=>x.parent===node.name).map(x=>x.name);
+  return (t.l3||[]).filter(x=>l2s.indexOf(x.parent)>=0).map(x=>x.name);
+}
+let _limDetailCache=null;
+async function _swLimitFallback(node,kind){
+  if(!_limDetailCache){
+    try{ const r=await fetch('data/limit_details.json?t='+Date.now(),{cache:'no-store'}); if(r.ok) _limDetailCache=await r.json(); }catch(e){}
+    if(!_limDetailCache) _limDetailCache={up:[],down:[]};
+  }
+  const names=_swL3Names(node);
+  return ((kind==='up'?_limDetailCache.up:_limDetailCache.down)||[]).filter(x=>names.indexOf(x.industry)>=0);
+}
+function _swModal(title,sub,body,note){
+  let m=document.getElementById('swDetailModal');
+  if(!m){m=document.createElement('div');m.id='swDetailModal';m.className='limit-modal';document.body.appendChild(m);}
+  m.innerHTML=`<div class="limit-modal-box"><div class="limit-modal-head"><span>${title}<span style="font-size:12px;color:var(--dim);margin-left:8px">${sub||''}</span></span><button class="rule-btn" onclick="closeSwDetail()">关闭</button></div><div class="limit-modal-body">${body}${note?`<div style="margin-top:10px;font-size:12px;color:var(--dim);line-height:1.8">${note}</div>`:''}</div></div>`;
+  m.style.display='flex';
+  m.onclick=e=>{if(e.target===m) closeSwDetail();};
+}
+function closeSwDetail(){const m=document.getElementById('swDetailModal'); if(m) m.style.display='none';}
+
+let _swStockMap=null;
+async function _swLoadStockMap(){
+  if(_swStockMap) return _swStockMap;
+  try{
+    const r=await fetch('data/sw_stock_map.json?t='+Date.now(),{cache:'no-store'});
+    if(r.ok) _swStockMap=await r.json();
+  }catch(e){}
+  return _swStockMap||{};
+}
+async function showSwCons(code){
+  const node=_swFind(code); if(!node) return;
+  const t=DATA.sw_tree;
+  _swModal(`${node.name} · 成分股`, '加载中…', '<div style="padding:24px;color:var(--dim)">正在读取成分数据…</div>', '');
+  const map=await _swLoadStockMap();
+  const names=_swL3Names(node);
+  const stocks=Object.keys(map).map(k=>Object.assign({code:k},map[k]))
+    .filter(s=>names.indexOf(s.l3)>=0)
+    .sort((a,b)=>{const x=a.chg,y=b.chg;if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return y-x;});
+  const rows=stocks.map(r=>{
+    const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
+    return `<tr><td>${r.name||'--'}</td><td>${r.code}</td><td>${r.l3||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(2):'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td><td style="text-align:right">${r.turnover!=null?r.turnover.toFixed(2)+'%':'--'}</td><td style="text-align:right" title="总市值 = 最新价 × 总股本，含限售/非流通股">${r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}</td><td style="text-align:right" title="流通市值 = 最新价 × 流通股本">${r.float_mv_yi!=null?r.float_mv_yi.toFixed(1):'--'}</td><td style="text-align:right" title="流通比例 = 流通市值 ÷ 总市值">${r.float_pct!=null?r.float_pct.toFixed(1)+'%':'--'}</td></tr>`;
+  }).join('');
+  const body=stocks.length
+    ? `<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>行业</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">换手率</th><th style="text-align:right">总市值(亿)</th><th style="text-align:right">流通市值(亿)</th><th style="text-align:right">流通比例%</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<div style="padding:16px 4px;color:var(--dim)">暂无成分股数据，请先执行一次更新</div>';
+  _swModal(`${node.name} · 成分股（${stocks.length} 家）`, t.trade_date||(t.updated||'').slice(0,10)||'', body, '按涨跌幅降序；口径：申万三级成分股映射，行情取最近收盘快照。');
+}
+
+async function showSwLimit(code,kind){
+  const node=_swFind(code); if(!node) return;
+  const up=kind==='up';
+  let list=node[up?'limit_list_up':'limit_list_down'];
+  if(!Array.isArray(list)) list=await _swLimitFallback(node,kind);
+  list=[...list].sort((a,b)=>up?((b.chg||0)-(a.chg||0)):((a.chg||0)-(b.chg||0)));
+  const rows=list.map(r=>{
+    const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
+    return `<tr><td style="color:${up?'var(--up)':'var(--down)'}">${r.name||'--'}</td><td>${r.code||'--'}</td><td>${r.industry||r.board||'--'}</td><td style="text-align:right">${r.price!=null?r.price.toFixed(2):'--'}</td><td class="${cc}" style="text-align:right">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.amount_yi!=null?r.amount_yi.toFixed(2):'--'}</td><td style="text-align:right">${r.turnover!=null?r.turnover.toFixed(2)+'%':'--'}</td><td style="text-align:right">${r.mv_yi!=null?r.mv_yi.toFixed(1):'--'}</td><td style="text-align:right">${r.float_mv_yi!=null?r.float_mv_yi.toFixed(1):'--'}</td><td style="text-align:right">${r.float_pct!=null?r.float_pct.toFixed(1)+'%':'--'}</td><td style="text-align:right;white-space:nowrap">${r.list_date||'--'}</td></tr>`;
+  }).join('');
+  const body=list.length
+    ? `<table class="limit-table"><thead><tr><th>名称</th><th>代码</th><th>行业</th><th style="text-align:right">现价</th><th style="text-align:right">涨跌幅</th><th style="text-align:right">成交额(亿)</th><th style="text-align:right">换手率</th><th style="text-align:right" title="总市值 = 最新价 × 总股本，含限售/非流通股；不是流通市值">总市值(亿)</th><th style="text-align:right" title="流通市值 = 最新价 × 流通股本">流通市值(亿)</th><th style="text-align:right" title="流通比例 = 流通市值 ÷ 总市值">流通比例%</th><th style="text-align:right">上市日期</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<div style="padding:16px 4px;color:var(--dim)">无</div>';
+  const raw=up?node.limit_up_raw:node.limit_down_raw;
+  const note=raw!=null&&raw!==list.length?`行业快照统计 ${raw} 家，涨停池明细 ${list.length} 家；按钮与明细均以涨停池为准。`:'口径：东财收盘'+(up?'涨停':'跌停')+'池，行业按申万三级成分股映射。';
+  _swModal(`${node.name} · ${up?'涨停':'跌停'}明细（${list.length} 家）`, (DATA.sw_tree||{}).trade_date||'', body, note);
 }
 
 function initIndustryCharts(){

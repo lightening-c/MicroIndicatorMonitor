@@ -10,6 +10,57 @@ ANALYSIS_FILE = os.path.join(DATA_DIR, "analysis_result.json")
 TRIM_FILE = os.path.join(DATA_DIR, "analysis_trimmed.json")
 JS_FILE = os.path.join(DATA_DIR, "analysis_data.js")
 
+_LIMIT_FIELDS = ("code", "name", "board", "industry", "chg", "price", "amount_yi", "turnover",
+                 "mv_yi", "float_mv_yi", "float_pct", "list_date")
+
+
+def _enrich_sw_tree(data):
+    """把涨停/跌停明细按申万三级行业注入行业树，并用涨停池口径重算各级家数。
+
+    行业树原有 limit_up/limit_down 按快照涨跌幅阈值估算（含临界个股），
+    与涨停池家数不一致；改为以东财收盘涨停池为准，保证按钮数字与明细列表一致。
+    """
+    tree = data.get("sw_tree")
+    if not tree:
+        return
+    p = os.path.join(DATA_DIR, "limit_details.json")
+    if not os.path.exists(p):
+        return
+    with open(p, "r", encoding="utf-8") as f:
+        ld = json.load(f)
+    td, ld_date = tree.get("trade_date"), ld.get("date")
+    if td and ld_date and td != ld_date:
+        print(f"[WARN] 涨停明细日期 {ld_date} 与行业树 {td} 不一致，跳过明细注入")
+        return
+
+    l1 = {x["name"]: x for x in tree.get("l1", [])}
+    l2 = {x["name"]: x for x in tree.get("l2", [])}
+    l3 = {x["name"]: x for x in tree.get("l3", [])}
+    nodes = tree.get("l1", []) + tree.get("l2", []) + tree.get("l3", [])
+    for n in nodes:
+        n["limit_up_raw"] = n.get("limit_up")
+        n["limit_down_raw"] = n.get("limit_down")
+        n["limit_list_up"] = []
+        n["limit_list_down"] = []
+    unmatched = 0
+    for kind, key in (("up", "limit_list_up"), ("down", "limit_list_down")):
+        for it in ld.get(kind, []) or []:
+            n3 = l3.get(it.get("industry"))
+            if not n3:
+                unmatched += 1
+                continue
+            n2 = l2.get(n3.get("parent"))
+            n1 = l1.get(n2.get("parent")) if n2 else None
+            slim = {k: it.get(k) for k in _LIMIT_FIELDS}
+            for n in (n3, n2, n1):
+                if n:
+                    n[key].append(slim)
+    for n in nodes:
+        n["limit_up"] = len(n["limit_list_up"])
+        n["limit_down"] = len(n["limit_list_down"])
+    print(f"[OK] 行业树注入涨停明细：涨停 {sum(len(x['limit_list_up']) for x in tree.get('l3', []))} / "
+          f"跌停 {sum(len(x['limit_list_down']) for x in tree.get('l3', []))}（未匹配 {unmatched}）")
+
 
 def build():
     if not os.path.exists(ANALYSIS_FILE):
@@ -18,6 +69,8 @@ def build():
 
     with open(ANALYSIS_FILE, "r", encoding="utf-8") as f:
         data = json.load(f)
+
+    _enrich_sw_tree(data)
 
     # Trim time series
     for key in ["major_indices", "broad_indices", "style_indices", "industry_indices"]:

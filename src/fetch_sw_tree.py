@@ -12,6 +12,7 @@ chg_stock 为成分股按总市值加权的涨跌幅；涨跌停按主板 10%、
 用法：python src/fetch_sw_tree.py
 """
 import json
+import math
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -98,24 +99,32 @@ def _constituents(code):
 
 
 def _spot():
-    """东财全市场快照：{6位代码: (名称, 涨跌幅, 总市值)}。"""
+    """东财全市场快照：{6位代码: {name,chg,mv,price,amount_yi,turnover,float_mv_yi}}。"""
     try:
         d = ak.stock_zh_a_spot_em()
     except Exception as e:
         _log(f"[WARN] 东财快照失败 {type(e).__name__}，成分股统计跳过")
         return {}
+
+    def _num(r, k, scale=1.0):
+        try:
+            v = float(r[k]) / scale
+            return None if math.isnan(v) else v
+        except Exception:
+            return None
+
     out = {}
     for _, r in d.iterrows():
         code = str(r["代码"]).split(".")[0].zfill(6)
-        try:
-            chg = float(r["涨跌幅"])
-        except Exception:
-            chg = None
-        try:
-            mv = float(r["总市值"])
-        except Exception:
-            mv = None
-        out[code] = (str(r["名称"]), chg, mv)
+        out[code] = {
+            "name": str(r["名称"]),
+            "chg": _num(r, "涨跌幅"),
+            "mv": _num(r, "总市值"),
+            "price": _num(r, "最新价"),
+            "amount_yi": _num(r, "成交额", 1e8),
+            "turnover": _num(r, "换手率"),
+            "float_mv_yi": _num(r, "流通市值", 1e8),
+        }
     return out
 
 
@@ -139,8 +148,8 @@ def _stats(codes, spot):
         info = spot.get(c)
         if not info:
             continue
-        name, chg, mv = info
-        if chg is None:
+        name, chg, mv = info.get("name"), info.get("chg"), info.get("mv")
+        if chg is None or (isinstance(chg, float) and math.isnan(chg)):
             continue
         n_valid += 1
         lim = _limit_threshold(c, name)
@@ -220,7 +229,20 @@ def main():
         l2_name = x.get("parent")
         l1_name = (l2_by_name.get(l2_name) or {}).get("parent")
         for c in codes:
-            stock_map.setdefault(c, {"l3": x["name"], "l2": l2_name, "l1": l1_name})
+            info = spot.get(c) or {}
+            mv = info.get("mv")
+            fmv = info.get("float_mv_yi")
+            stock_map.setdefault(c, {
+                "l3": x["name"], "l2": l2_name, "l1": l1_name,
+                "name": info.get("name"),
+                "price": info.get("price"),
+                "chg": info.get("chg"),
+                "amount_yi": round(info["amount_yi"], 3) if info.get("amount_yi") is not None else None,
+                "turnover": info.get("turnover"),
+                "mv_yi": round(mv / 1e8, 2) if mv is not None else None,
+                "float_mv_yi": round(fmv, 2) if fmv is not None else None,
+                "float_pct": round(fmv / (mv / 1e8) * 100, 1) if (mv and fmv) else None,
+            })
     with open(os.path.join(DATA_DIR, "sw_stock_map.json"), "w", encoding="utf-8") as f:
         json.dump(stock_map, f, ensure_ascii=False)
     _log(f"个股行业映射: {len(stock_map)} 只")
