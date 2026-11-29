@@ -1611,8 +1611,11 @@ function renderIndustryIndices(){
   const upList=sorted.filter(i=>(i.change_1d||0)>0);
   const downList=[...sorted].filter(i=>(i.change_1d||0)<0).reverse();
   const desc=upList, asc=downList;
+  const swL1ByName={}; ((DATA.sw_tree||{}).l1||[]).forEach(x=>{swL1ByName[x.name]=x;});
   const rankRow=(s,i)=>{ const ch=s.change_1d, cls=(ch||0)>0?'up':(ch||0)<0?'down':'flat';
-    return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)"><span><span style="display:inline-block;width:26px;color:var(--dim);font-size:12px">${i+1}</span>${s.name}</span><span class="${cls}" style="font-family:Orbitron">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div>`; };
+    const t=swL1ByName[s.name];
+    const chips=t?`<div class="sw-btns"><button class="sw-chip" title="查看本类上市公司" onclick="showSwCons('${t.code}')">${t.n_children||0} 二级 · ${t.n_stocks!=null?t.n_stocks:'--'} 家</button><button class="sw-chip up" title="查看涨停明细" onclick="showSwLimit('${t.code}','up')">涨停 ${t.limit_up!=null?t.limit_up:'--'}</button><button class="sw-chip down" title="查看跌停明细" onclick="showSwLimit('${t.code}','down')">跌停 ${t.limit_down!=null?t.limit_down:'--'}</button><button class="sw-chip etf" title="查看该行业 ETF" onclick="showSwEtf('${t.code}')">ETF（${t.etf_n||0}只）</button></div>`:'';
+    return `<div style="padding:6px 0;border-bottom:1px solid var(--border)"><div style="display:flex;justify-content:space-between;align-items:center"><span><span style="display:inline-block;width:26px;color:var(--dim);font-size:12px">${i+1}</span>${s.name}</span><span class="${cls}" style="font-family:Orbitron">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div>${chips}</div>`; };
   const iDate=(iis.find(x=>x.latest_date)||{}).latest_date||'';
   const dTag=iDate?`<span style="font-size:12px;color:var(--dim);margin-left:8px">${iDate}</span>`:'';
   let html='<div class="chart-title" style="margin-bottom:8px">行业指数概览<button class="rule-btn" style="margin-left:10px;font-size:12px" onclick="showIndustryInsight()">数据解读</button>'+dTag+'</div>';
