@@ -584,6 +584,30 @@ def build_ratio(name, idx, px, sh, etf_list, K):
     m = sh[sh["code"].isin(codes)].merge(p, on=["date", "code"], how="left")
     m["mv"] = m["shares"] * m["close"]
 
+    # 份额缺失保护：深市份额 T+1 早间才披露，此时若只到沪市份额，
+    # 合计市值会骤降，被误读为巨额赎回。最新日缺失前一日在册的 ETF
+    # （且其市值占比≥2%）时，视为未披露完整，剔除该日。
+    try:
+        got = m.dropna(subset=["shares"]).groupby("date")["code"].agg(set)
+        _dates = list(got.index)
+        _dropped = 0
+        while len(_dates) >= 2:
+            _cur, _prev = _dates[-1], _dates[-2]
+            _miss = got.loc[_prev] - got.loc[_cur]
+            if _miss:
+                _prev_mv = m[(m["date"] == _prev) & (m["code"].isin(_miss))]["mv"].sum()
+                _tot_prev = m[m["date"] == _prev]["mv"].sum()
+                if _tot_prev and _prev_mv / _tot_prev >= 0.02:
+                    m = m[m["date"] != _cur]
+                    _dates.pop()
+                    _dropped += 1
+                    continue
+            break
+        if _dropped:
+            print(f"    [WARN] {name} 最近 {_dropped} 个交易日份额覆盖不全（交易所尚未披露），已剔除")
+    except Exception:
+        pass
+
     tot = m.groupby("date").agg(etf_mv=("mv", "sum")).reset_index()
     tot_std = m[~m["code"].isin(enh)].groupby("date").agg(etf_mv_std=("mv", "sum")).reset_index()
     amt = p.groupby("date").agg(etf_amt=("amount", "sum")).reset_index()

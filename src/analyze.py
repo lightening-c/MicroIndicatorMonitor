@@ -1352,6 +1352,20 @@ def analyze_market_summary(results):
             _mvtag = f"（{_mvd}）" if _mvd and trade_date and _mvd < trade_date else ""
             sents.append(f"全市场流通市值 <b>{m0:.2f} 万亿元</b>{_mvtag}，较前一日"
                          f"<b style='color:{color}'>{word} {abs(dm):.2f} 万亿元</b>。")
+            # 上证 4258 点对应的全市场流通市值：流通股本不变时市值与点位成正比
+            try:
+                sh = pd.read_csv(os.path.join(DATA_DIR, "sh_index.csv"), dtype={"日期": str})
+                sh = sh[sh["日期"].astype(str) <= _mvd].sort_values("日期")
+                shc = float(pd.to_numeric(sh["close"], errors="coerce").dropna().iloc[-1])
+                if shc > 0:
+                    tgt_mv = m0 * 4258 / shc
+                    gap = tgt_mv - m0
+                    gap_txt = (f"还差 <b>{gap:.2f} 万亿元</b>" if gap >= 0
+                               else f"已超出 <b>{abs(gap):.2f} 万亿元</b>")
+                    sents.append(f"距 <b>4258 点</b>（上证 <b>{shc:,.0f}</b>）对应流通市值"
+                                 f"<b>{tgt_mv:.2f} 万亿元</b>，{gap_txt}，")
+            except Exception:
+                pass
     except Exception:
         pass
 
