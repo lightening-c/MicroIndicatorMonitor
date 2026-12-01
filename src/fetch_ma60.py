@@ -70,6 +70,61 @@ def kline(code, lmt=KEEP):
         return code, []
 
 
+UNI_CACHE = os.path.join(DATA_DIR, "uni_cons.json")
+UNIVERSES = [
+    ("all", "中证全指"),
+    ("chinext", "创业板"),
+    ("star50", "科创50"),
+    ("csi800", "中证800"),
+    ("csi1000", "中证1000"),
+    ("csi2000", "中证2000"),
+]
+INDEX_CODE = {"star50": "000688", "csi800": "000906",
+              "csi1000": "000852", "csi2000": "932000"}
+
+
+def universe_members(all_codes):
+    """各口径成分股：指数口径每日尝试刷新，失败用缓存。"""
+    today = time.strftime("%Y-%m-%d")
+    cache = {}
+    if os.path.exists(UNI_CACHE):
+        try:
+            cache = json.load(open(UNI_CACHE, encoding="utf-8"))
+        except Exception:
+            cache = {}
+    sets = cache.get("sets") or {}
+    fresh = (cache.get("date") == today)
+
+    if not fresh:
+        sets = dict(sets)
+        try:
+            import akshare as ak
+            for key, code in INDEX_CODE.items():
+                try:
+                    df = ak.index_stock_cons_csindex(symbol=code)
+                    codes = [str(c).zfill(6) for c in df["成分券代码"].tolist()]
+                    if len(codes) >= 40:
+                        sets[key] = codes
+                except Exception:
+                    pass
+            json.dump({"date": today, "sets": sets},
+                      open(UNI_CACHE, "w", encoding="utf-8"))
+            print(f"  [OK] 指数成分已刷新（{len(sets)} 个口径）")
+        except Exception as e:
+            print(f"  [WARN] 指数成分刷新失败：{type(e).__name__}")
+
+    members = {
+        "all": {c for c in all_codes if not c.startswith(("8", "4", "92"))},
+        "chinext": {c for c in all_codes if c.startswith(("300", "301"))},
+    }
+    for key in INDEX_CODE:
+        members[key] = {c for c in (sets.get(key) or []) if c}
+    for k, v in members.items():
+        if k not in ("all", "chinext"):
+            print(f"  [INFO] {k} 成分 {len(v)} 只")
+    return members
+
+
 def trade_dates(n=BACKFILL):
     """最近 n 个交易日（升序）"""
     try:
@@ -128,11 +183,18 @@ def main():
             closes.append(z["price"])
         hist[code] = closes[-KEEP:]
 
-    # 2) 逐日回算站线家数（多周期）
+    # 2) 逐日回算站线家数（多周期 × 多样本：全市场 / 中证800）
     n_days = len(dates)
     periods = list(MA_LIST)
-    counts = {p: [0] * n_days for p in periods}
-    totals = {p: [0] * n_days for p in periods}
+    members = universe_members(list(hist.keys()))
+    ukeys = [u for u, _ in UNIVERSES]
+    counts = {u: {p: [0] * n_days for p in periods} for u in ukeys}
+    totals = {u: {p: [0] * n_days for p in periods} for u in ukeys}
+    rev = {c: [] for c in hist}
+    for u in ukeys:
+        for c in members.get(u, ()):
+            if c in rev:
+                rev[c].append(u)
     for code, closes in hist.items():
         L = len(closes)
         if L < periods[0]:
@@ -140,41 +202,60 @@ def main():
         pre = [0.0] * (L + 1)
         for i2, v in enumerate(closes):
             pre[i2 + 1] = pre[i2] + v
+        unis = rev.get(code) or []
+        if not unis:
+            continue
         for p in periods:
             if L < p:
                 continue
             max_j = min(BACKFILL, L - p + 1, n_days)
-            cp = counts[p]
-            tp = totals[p]
             for j2 in range(max_j):
                 idx = L - 1 - j2
                 ma = (pre[idx + 1] - pre[idx + 1 - p]) / p
                 d = n_days - 1 - j2
-                tp[d] += 1
-                if closes[idx] > ma:
-                    cp[d] += 1
+                hit = closes[idx] > ma
+                for u in unis:
+                    totals[u][p][d] += 1
+                    if hit:
+                        counts[u][p][d] += 1
 
-    prev_mas = (prev.get("mas") or {})
-    out = {"date": tdate, "mas": {}}
-    for p in periods:
-        key = str(p)
-        hs = {h["date"]: h for h in ((prev_mas.get(key) or {}).get("hist") or [])}
-        for i2, d in enumerate(dates):
-            if totals[p][i2] >= 1000:
-                hs[d] = {"date": d, "above": counts[p][i2],
-                         "total": totals[p][i2],
-                         "pct": round(counts[p][i2] / totals[p][i2] * 100, 1)}
-        hl = [hs[k] for k in sorted(hs.keys())]
-        latest_p = hl[-1] if hl else {}
-        out["mas"][key] = {"date": latest_p.get("date", tdate),
-                           "above": latest_p.get("above"),
-                           "total": latest_p.get("total"),
-                           "pct": latest_p.get("pct"), "hist": hl}
+    def _build(uni, prev_mas, min_total):
+        res = {}
+        for p in periods:
+            key = str(p)
+            hs = {h["date"]: h for h in ((prev_mas.get(key) or {}).get("hist") or [])}
+            for i2, d in enumerate(dates):
+                if totals[uni][p][i2] >= min_total:
+                    hs[d] = {"date": d, "above": counts[uni][p][i2],
+                             "total": totals[uni][p][i2],
+                             "pct": round(counts[uni][p][i2] / totals[uni][p][i2] * 100, 1)}
+            hl = [hs[k] for k in sorted(hs.keys())]
+            last = hl[-1] if hl else {}
+            res[key] = {"date": last.get("date", tdate), "above": last.get("above"),
+                        "total": last.get("total"), "pct": last.get("pct"), "hist": hl}
+        return res
+
+    out = {"date": tdate}
+    out["mas"] = _build("all", prev.get("mas") or {}, 1000)
+    unis_prev = prev.get("unis") or {}
+    out["unis"] = {}
+    min_total = {"chinext": 100, "star50": 10, "csi800": 300,
+                 "csi1000": 300, "csi2000": 300}
+    for uk, uname in UNIVERSES:
+        if uk == "all":
+            continue
+        pm = (unis_prev.get(uk) or {}).get("mas") or {}
+        out["unis"][uk] = {"name": uname, "mas": _build(uk, pm, min_total.get(uk, 100))}
 
     m60 = out["mas"].get("60") or {}
     out.update({"above": m60.get("above"), "total": m60.get("total"),
                 "pct": m60.get("pct"), "hist": m60.get("hist") or []})
     hist_list = out["hist"]
+    for uk, uname in UNIVERSES:
+        if uk == "all":
+            continue
+        m = out["unis"][uk]["mas"].get("60") or {}
+        print(f"  [OK] {uname} MA60 {m.get('above')}/{m.get('total')}（{m.get('pct')}%）")
 
     json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False)
     json.dump({c: hist[c][-KEEP:] for c in live if hist.get(c)},

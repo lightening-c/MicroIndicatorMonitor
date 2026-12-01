@@ -224,6 +224,9 @@ body::after {
 .sw-tree .chart-title{font-size:17px}
 .sw-tree .kpi-label{font-size:14px}
 .sw-tree .sw-item{font-size:15px}
+.sw-tree .sw-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--dim);padding:4px 8px;border-bottom:1px solid var(--border);margin-bottom:4px}
+.sw-tree .sw-head .sw-sort{cursor:pointer;color:var(--accent);white-space:nowrap}
+.sw-tree .sw-head .sw-sort:hover{text-decoration:underline}
 .tab-fresh{margin:0 0 14px;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.04),rgba(0,0,0,0.18)),var(--panel);box-shadow:inset 0 1px 0 rgba(255,255,255,0.05)}
 .tab-fresh-text{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--dim);margin-bottom:7px}
 .tab-fresh-text span:last-child{font-weight:700;letter-spacing:.3px;text-shadow:0 0 10px currentColor}
@@ -1515,7 +1518,7 @@ function renderMarketOverview(){
   if(ms&&ms.text){
     html+='<div class="chart-panel full" style="margin-bottom:14px;padding:14px 18px">'
       +'<div class="chart-title" style="margin-bottom:8px">市场综述<button class="rule-btn" style="margin-left:10px;font-size:12px" onclick="showMarketInsight()">数据解读</button></div>'
-      +'<div style="font-size:26px;line-height:1.7;color:var(--text)">'+ms.text+'</div></div>';
+      +'<div style="font-size:24px;line-height:1.7;color:var(--text)">'+ms.text+'</div></div>';
   }
 
   html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title">大盘指数一览</div><div class="scroll-table"><table class="data-table"><thead><tr><th>指数</th><th>最新价</th><th>日涨跌</th><th>成交量<br/>(亿)</th><th>5日涨跌</th><th>20日涨跌</th><th>RSI</th><th>趋势</th><th>布林位置</th><th>日期</th></tr></thead><tbody>';
@@ -1674,7 +1677,21 @@ function renderIndustryIndices(){
     return `<div style="padding:6px 0;border-bottom:1px solid var(--border)"><div style="display:flex;justify-content:space-between;align-items:center"><span><span style="display:inline-block;width:26px;color:var(--dim);font-size:12px">${i+1}</span>${s.name}</span><span class="${cls}" style="font-family:Orbitron">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div>${chips}</div>`; };
   const iDate=(iis.find(x=>x.latest_date)||{}).latest_date||'';
   const dTag=iDate?`<span style="font-size:12px;color:var(--dim);margin-left:8px">${iDate}</span>`:'';
-  let html='<div class="chart-title" style="margin-bottom:8px">行业指数概览<button class="rule-btn" style="margin-left:10px;font-size:12px" onclick="showIndustryInsight()">数据解读</button>'+dTag+'</div>';
+  let html='';
+  if(DATA.sw_tree){
+    const t=DATA.sw_tree, tot=t.totals||{};
+    html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full sw-tree">';
+    html+='<div class="chart-title">申万行业分类树（一级 → 二级 → 三级）<button class="rule-btn" onclick="showIndexRule(\'申万行业\')">编制规则</button><button class="rule-btn" style="margin-left:8px" onclick="showIndustryInsight()">数据解读</button><span style="font-size:14px;color:var(--dim);margin-left:8px">'+(t.trade_date||(t.updated||'').slice(0,10))+' · 成分股 '+(tot.stocks||'--')+' 家</span></div>';
+    html+='<div style="font-size:14px;color:var(--dim);margin-bottom:8px">涨跌幅为成分股按总市值加权；点击行逐级下钻，点击「家数 / 涨停 / 跌停 / ETF」按钮查看成分股、个股与 ETF 明细</div>';
+    html+='<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">';
+    const _sortBtn=(()=>{const on=swSortDir==='desc';return `<span class="sw-sort" onclick="toggleSwSort()" title="点击切换升/降序">涨跌幅 ${on?'↓':'↑'}</span>`;})();
+    html+=`<div><div class="kpi-label" style="margin-bottom:6px">一级行业 ${tot.l1||t.l1.length} 个</div><div class="sw-head"><span>名称</span>${_sortBtn}</div><div id="swL1" class="sw-col"></div></div>`;
+    html+=`<div><div class="kpi-label" style="margin-bottom:6px">二级行业 ${tot.l2||t.l2.length} 个</div><div class="sw-head"><span>名称</span>${_sortBtn}</div><div id="swL2" class="sw-col"></div></div>`;
+    html+=`<div><div class="kpi-label" style="margin-bottom:6px">三级行业 ${tot.l3||t.l3.length} 个</div><div class="sw-head"><span>名称</span>${_sortBtn}</div><div id="swL3" class="sw-col"></div></div>`;
+    html+='</div></div></div>';
+  }
+
+  html+='<div class="chart-title" style="margin-bottom:8px">行业指数概览<button class="rule-btn" style="margin-left:10px;font-size:12px" onclick="showIndustryInsight()">数据解读</button>'+dTag+'</div>';
   html+='<div class="chart-grid" style="grid-template-columns:1fr 1fr">';
   html+='<div class="chart-panel"><div class="chart-title">涨幅排名（降序）'+dTag+'</div>';
   desc.forEach((s,i)=>{ html+=rankRow(s,i); });
@@ -1697,17 +1714,6 @@ function renderIndustryIndices(){
   });
   html+='</tbody></table></div></div></div>';
 
-  if(DATA.sw_tree){
-    const t=DATA.sw_tree, tot=t.totals||{};
-    html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full sw-tree">';
-    html+='<div class="chart-title">申万行业分类树（一级 → 二级 → 三级）<button class="rule-btn" onclick="showIndexRule(\'申万行业\')">编制规则</button><button class="rule-btn" style="margin-left:8px" onclick="showIndustryInsight()">数据解读</button><span style="font-size:14px;color:var(--dim);margin-left:8px">'+(t.trade_date||(t.updated||'').slice(0,10))+' · 成分股 '+(tot.stocks||'--')+' 家</span></div>';
-    html+='<div style="font-size:14px;color:var(--dim);margin-bottom:8px">涨跌幅为成分股按总市值加权；点击行逐级下钻，点击「家数 / 涨停 / 跌停 / ETF」按钮查看成分股、个股与 ETF 明细</div>';
-    html+='<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">';
-    html+=`<div><div class="kpi-label" style="margin-bottom:6px">一级行业 ${tot.l1||t.l1.length} 个</div><div id="swL1" class="sw-col"></div></div>`;
-    html+=`<div><div class="kpi-label" style="margin-bottom:6px">二级行业 ${tot.l2||t.l2.length} 个</div><div id="swL2" class="sw-col"></div></div>`;
-    html+=`<div><div class="kpi-label" style="margin-bottom:6px">三级行业 ${tot.l3||t.l3.length} 个</div><div id="swL3" class="sw-col"></div></div>`;
-    html+='</div></div></div>';
-  }
 
   document.getElementById('tabContent').innerHTML=html;
   if(DATA.sw_tree) renderSwCols();
@@ -1717,7 +1723,15 @@ let swSel={l1:null,l2:null};
 function pickSwL1(code){ swSel.l1=code; swSel.l2=null; renderSwCols(); }
 function pickSwL2(code){ swSel.l2=code; renderSwCols(); }
 function _swChg(it){ return it.chg_stock!=null?it.chg_stock:it.chg; }
-function _swSort(items){ return [...items].sort((a,b)=>{const x=_swChg(a),y=_swChg(b);return (y==null?-999:y)-(x==null?-999:x);}); }
+let swSortDir='desc';
+function toggleSwSort(){ swSortDir=(swSortDir==='desc')?'asc':'desc';
+  document.querySelectorAll('.sw-head .sw-sort').forEach(el=>{ el.textContent='涨跌幅 '+(swSortDir==='desc'?'↓':'↑'); });
+  renderSwCols(); }
+function _swSort(items){ return [...items].sort((a,b)=>{
+  const x=_swChg(a), y=_swChg(b);
+  const vx=(x==null?-999:x), vy=(y==null?-999:y);
+  return swSortDir==='desc' ? vy-vx : vx-vy;
+}); }
 function _swRow(it,on,fn,childLabel){
   const ch=_swChg(it), cls=ch>0?'up':ch<0?'down':'flat';
   const n=it.n_stocks!=null?it.n_stocks:'--';
@@ -2075,6 +2089,12 @@ function renderSentiment(){
     _rangeBar+=`<button class="tab" style="border-radius:6px;padding:4px 12px;font-size:12px;white-space:nowrap;${on?'background:rgba(0,229,255,0.12);color:var(--accent);border-color:var(--accent);':''}" onclick="pickSentRange('${k}')">${label}</button>`;
   });
   _rangeBar+='</div>';
+  let _uniBar='<div style="display:flex;gap:4px;align-items:center;margin-right:10px;flex-wrap:wrap">';
+  MA_UNIS.forEach(([k,label])=>{
+    const on=(maUni===k);
+    _uniBar+=`<button class="tab" style="border-radius:6px;padding:4px 10px;font-size:12px;white-space:nowrap;${on?'background:rgba(0,229,255,0.12);color:var(--accent);border-color:var(--accent);':''}" onclick="pickMaUni('${k}')">${label}</button>`;
+  });
+  _uniBar+='</div>';
   let _maBar='<div style="display:flex;gap:4px;align-items:center;margin-right:8px">';
   [20,60,120,250].forEach(v=>{
     const on=(maAnchor===v);
@@ -2094,19 +2114,27 @@ function renderSentiment(){
     html+=`<div class="kpi-card"><div class="kpi-label">融资盘成本</div><div class="kpi-value">${mcost.latest_cost?.toFixed(0)||'--'}<span style="font-size:16px"> 点</span></div><div class="kpi-change">上证 ${mcost.latest_index?.toFixed(0)} · 溢价 <span class="${sp>0?'up':sp<0?'down':'flat'}">${sp!=null?(sp>0?'+':'')+sp.toFixed(2)+'%':'--'}</span>${mcost.close_line!=null?' · 平仓线 '+mcost.close_line.toFixed(0):''}</div></div>`;
   }
   html+=`<div class="kpi-card"><div class="kpi-label">市场拥挤度</div><div class="kpi-value" style="color:${crowding>40?'var(--red)':crowding>30?'var(--orange)':'var(--green)'}">${crowding!=null?crowding.toFixed(1)+'%':'--'}</div><div class="kpi-change">前5%个股成交占比</div></div>`;
-  const _masAll=(DATA.ma60&&DATA.ma60.mas)||{};
-  const _m60=_masAll[String(maAnchor)]||DATA.ma60;
+  const _md=DATA.ma60||{};
+  const _uniMas=(maUni==='all')?(_md.mas||{}):(((_md.unis||{})[maUni]||{}).mas||{});
+  const _masAll=_uniMas;
+  const _m60=_masAll[String(maAnchor)]||(maUni==='all'?_md:null);
   if(_m60&&_m60.above!=null){
     const _p=_m60.pct||0;
     const _tone=_p>=60?'up':_p<=40?'down':'flat';
     const _h=(_m60.hist||[]).slice(-3).map(x=>x.above);
     const _trend=(_h.length>=2)?(_h[_h.length-1]-_h[0]):null;
-    html+=`<div class="kpi-card"><div class="kpi-label" title="市场温度：全市场收盘价站上60日均线的个股数量占总数的比例，>60% 偏热、<40% 偏冷">市场温度</div><div class="kpi-value" style="color:var(--${_tone})">${_m60.above}<span style="font-size:14px;color:var(--dim)"> / ${_m60.total}</span></div><div class="kpi-change">站上 MA${maAnchor} 占比 <b class="${_tone}">${_p.toFixed(1)}%</b>${_trend!=null?` · 近${_h.length}日 ${_trend>=0?'+':''}${_trend} 家`:''} · ${_m60.date}</div></div>`;
+    html+=`<div class="kpi-card"><div class="kpi-label" title="市场温度：全市场收盘价站上60日均线的个股数量占总数的比例，>60% 偏热、<40% 偏冷">市场温度</div><div class="kpi-value" style="color:var(--${_tone})">${_m60.above}<span style="font-size:14px;color:var(--dim)"> / ${_m60.total}</span></div><div class="kpi-change"><b style="color:var(--text)">${(MA_UNIS.find(x=>x[0]===maUni)||['','全市场'])[1]}</b> · 站上 MA${maAnchor} 占比 <b class="${_tone}">${_p.toFixed(1)}%</b>${_trend!=null?` · 近${_h.length}日 ${_trend>=0?'+':''}${_trend} 家`:''} · ${_m60.date}</div></div>`;
   }
   html+='</div>';
 
-  html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">荣枯线时序（收盘价 ≥ MA'+maAnchor+' 的家数 vs &lt; MA'+maAnchor+' 的家数）<span style="font-size:11px;color:var(--dim);font-weight:400;margin-left:8px">← → 移动光标（Shift 加速）</span>'+_maBar+_rangeBar+'</div><div class="chart-box" style="height:260px" id="chart_ma60"></div><div style="font-size:12px;color:var(--dim);margin:10px 0 0">标准化荣枯线时序（堆叠占比 %，红=站上、绿=跌破，中线即 50% 枯荣分界）</div><div class="chart-box" style="height:180px;margin-top:2px" id="chart_ma60_pct"></div></div></div>';
-  html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">指数 vs 枯荣线（MA'+maAnchor+' 占比，便于比较）<span style="font-size:12px;color:var(--dim)">指数</span><select id="ma60IdxSel" onchange="pickMaCmpIdx(this.value)" style="background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:12px">'+(DATA.major_indices||[]).map(x=>`<option value="${x.id}" ${String(x.id)===String(maCmpIdx)?'selected':''}>${x.name}</option>`).join('')+'</select></div><div class="chart-box" style="height:240px" id="chart_ma60_cmp"></div></div></div>';
+  html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">荣枯线时序（收盘价 ≥ MA'+maAnchor+' 的家数 vs &lt; MA'+maAnchor+' 的家数）<span style="font-size:11px;color:var(--dim);font-weight:400;margin-left:8px">← → 移动光标（Shift 加速）</span>'+_uniBar+_maBar+_rangeBar+'</div><div class="chart-box" style="height:260px" id="chart_ma60"></div><div style="font-size:12px;color:var(--dim);margin:10px 0 0">标准化荣枯线时序（堆叠占比 %，红=站上、绿=跌破，中线即 50% 枯荣分界）</div><div class="chart-box" style="height:180px;margin-top:2px" id="chart_ma60_pct"></div></div></div>';
+  const _cmpList=(function(){
+    const out=(DATA.major_indices||[]).slice();
+    const extra=['zz800','zz1000','zz2000'];
+    (DATA.broad_indices||[]).forEach(x=>{ if(extra.indexOf(String(x.id))>=0 && !out.some(y=>String(y.id)===String(x.id))) out.push(x); });
+    return out;
+  })();
+  html+='<div class="chart-grid" style="grid-template-columns:1fr"><div class="chart-panel full"><div class="chart-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">指数 vs 枯荣线（MA'+maAnchor+' 占比，便于比较）<span style="font-size:12px;color:var(--dim)">指数</span><select id="ma60IdxSel" onchange="pickMaCmpIdx(this.value)" style="background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:12px">'+_cmpList.map(x=>`<option value="${x.id}" ${String(x.id)===String(maCmpIdx)?'selected':''}>${x.name}</option>`).join('')+'</select></div><div class="chart-box" style="height:240px" id="chart_ma60_cmp"></div></div></div>';
   html+='<div class="chart-grid" style="grid-template-columns:1fr">';
   html+='<div class="chart-panel full"><div class="chart-title">融资余额走势（沪深合计 / 沪市 / 深市）</div><div class="chart-box" style="height:260px" id="chart_margin_trend"></div></div>';
   html+='</div>';
@@ -2153,8 +2181,9 @@ function renderSentiment(){
 
 function initSentimentCharts(){
   const sent=DATA.sentiment||{}, margin=sent.margin_balance;
-  const _mas6=(DATA.ma60&&DATA.ma60.mas)||{};
-  const _m6=_mas6[String(maAnchor)]||DATA.ma60;
+  const _md6=DATA.ma60||{};
+  const _uniMas6=(maUni==='all')?(_md6.mas||{}):(((_md6.unis||{})[maUni]||{}).mas||{});
+  const _m6=_uniMas6[String(maAnchor)]||(maUni==='all'?_md6:null);
   if(_m6&&(_m6.hist||[]).length){
     const _w6={'1d':1,'1w':5,'1m':21,'6m':121,'1y':242,'3y':726,'5y':1210}[sentRange];
     const _h=(_w6?_m6.hist.slice(-_w6):_m6.hist);
@@ -2168,7 +2197,15 @@ function initSentimentCharts(){
       {name:'收盘价 < MA'+maAnchor, data:_h.map(x=>+(100-(x.pct||0)).toFixed(1)), color:CS('--down'), opacity:0.35},
       {name:'收盘价 ≥ MA'+maAnchor, data:_h.map(x=>x.pct||0), color:CS('--up'), opacity:0.75}
     ], '%', ['收盘价 ≥ MA'+maAnchor,'收盘价 < MA'+maAnchor], null, _h.map(x=>x.date), true);
-    const _cmp=(DATA.major_indices||[]).find(x=>String(x.id)===String(maCmpIdx))||(DATA.major_indices||[])[0];
+    const _cmpPool=(function(){
+      const out=(DATA.major_indices||[]).slice();
+      ['zz800','zz1000','zz2000'].forEach(id=>{
+        const x=(DATA.broad_indices||[]).find(y=>String(y.id)===id);
+        if(x && !out.some(y=>String(y.id)===String(x.id))) out.push(x);
+      });
+      return out;
+    })();
+    const _cmp=_cmpPool.find(x=>String(x.id)===String(maCmpIdx))||_cmpPool[0];
     if(_cmp&&(_cmp.ts_data||[]).length&&_h.length){
       const _idxMap={};
       (_cmp.ts_data||[]).forEach(p=>{_idxMap[p.date]=p.value;});
@@ -2493,6 +2530,9 @@ let sentRange = 'all';
 let maAnchor = 60;
 function pickSentRange(r){ sentRange=r; renderTab(); }
 function pickMaAnchor(v){ maAnchor=Number(v)||60; renderTab(); }
+let maUni = 'all';
+const MA_UNIS = [['all','中证全指'],['chinext','创业板'],['star50','科创50'],['csi800','中证800'],['csi1000','中证1000'],['csi2000','中证2000']];
+function pickMaUni(v){ maUni=v; renderTab(); }
 let maCmpIdx = 'zzall';
 function pickMaCmpIdx(v){ maCmpIdx=v; renderTab(); }
 let _ma60Cursor=null;
@@ -2536,6 +2576,8 @@ function renderNfgj(){
   }
   if(nfgjIdx>=items.length) nfgjIdx=0;
   const cur=items[nfgjIdx], L=cur.latest||{};
+  const _rvDate=items.map(it=>it.latest&&it.latest.date).filter(Boolean).sort().pop();
+  const _rvLabel=_rvDate?(_rvDate.slice(0,4)+'年'+(+_rvDate.slice(4,6))+'月'+(+_rvDate.slice(6,8))+'日综评'):'当日综评';
 
   let html='<div class="nfgj-bar">';
   html+='<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">';
@@ -2552,6 +2594,7 @@ function renderNfgj(){
     const on=(nfgjRange===k);
     html+=`<button class="tab" style="border-radius:6px;padding:4px 12px;font-size:12px;white-space:nowrap;${on?'background:rgba(0,229,255,0.12);color:var(--accent);border-color:var(--accent);':''}" onclick="pickNfgjRange('${k}')">${label}</button>`;
   });
+  html+='<button class="rule-btn" style="margin-left:auto" onclick="showNfgjReview()">'+_rvLabel+'</button>';
   html+='</div></div>';
 
   if(nfgjRange==='1d'){
@@ -2669,6 +2712,248 @@ function renderNfgj(){
   }
 
   document.getElementById('tabContent').innerHTML=html;
+}
+
+function closeNfgjReview(){
+  const m=document.getElementById('nfgjReviewModal');
+  if(m) m.style.display='none';
+}
+
+function copyNfgjReview(){
+  const m=document.getElementById('nfgjReviewModal');
+  if(!m||!m._plainText) return;
+  const txt=m._plainText;
+  const ok=()=>toast('综评已复制','ok');
+  const fallback=()=>{
+    const ta=document.createElement('textarea');
+    ta.value=txt;ta.style.position='fixed';ta.style.top='-1000px';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.focus();ta.select();
+    try{document.execCommand('copy');ok();}catch(e){toast('复制失败，请手动选择文本','err');}
+    document.body.removeChild(ta);
+  };
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(ok).catch(fallback);
+  } else fallback();
+}
+
+function showNfgjReview(){
+  const box=DATA.nfgj||{}, all=(box.items||[]).filter(it=>it&&it.latest&&it.latest.date);
+  if(!all.length){ toast('暂无 ETF 资金数据，请先同步更新','err'); return; }
+  const fdate=s=>s?`${s.slice(0,4)}年${+s.slice(4,6)}月${+s.slice(6,8)}日`:'--';
+  const fdateM=s=>s?`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`:'--';
+  const pctc=v=>v==null?'--':(v>0?'+':'')+v.toFixed(2)+'%';
+  const col=v=>v==null?'var(--text)':v>=0?'var(--up)':'var(--down)';
+  const shortName=it=>String(it.name||'').replace(/ETF$/,'');
+  const date=all.map(it=>String(it.latest.date)).sort().pop();
+
+  // 逐指数：当日指数涨跌、规模变化、按占比斜率折算的净申赎、占比历史分位、连续同向天数
+  const rows=all.map(it=>{
+    const ts=it.ts||[], L=it.latest, prev=ts[ts.length-2]||{};
+    const idxChg=(prev.idx_level&&L.idx_level)?(L.idx_level/prev.idx_level-1)*100:null;
+    const dMv=(prev.etf_mv_yi!=null&&L.etf_mv_yi!=null)?L.etf_mv_yi-prev.etf_mv_yi:null;
+    const dFlow=(prev.pct!=null&&L.pct!=null&&it.conv_yi_per_pp!=null)?(L.pct-prev.pct)*it.conv_yi_per_pp:null;
+    const ps=ts.map(p=>p.pct).filter(v=>v!=null);
+    const rank=ps.length?Math.round(ps.filter(v=>v<L.pct).length/ps.length*100):null;
+    let absMean=null;
+    if(it.conv_yi_per_pp!=null&&ts.length>61){
+      const fs=[];
+      for(let i=Math.max(1,ts.length-60);i<ts.length;i++){
+        if(ts[i].pct!=null&&ts[i-1]&&ts[i-1].pct!=null)
+          fs.push(Math.abs((ts[i].pct-ts[i-1].pct)*it.conv_yi_per_pp));
+      }
+      if(fs.length) absMean=fs.reduce((a,b)=>a+b,0)/fs.length;
+    }
+    let streak=0,sign=0;
+    for(let i=ts.length-1;i>0;i--){
+      if(ts[i].pct==null||ts[i-1].pct==null) break;
+      const s=Math.sign(ts[i].pct-ts[i-1].pct);
+      if(s===0) break;
+      if(sign===0){sign=s;streak=1;}
+      else if(s===sign) streak++;
+      else break;
+    }
+    return {it,L,idxChg,dMv,dFlow,rank,absMean,streak,streakSign:sign,
+            isToday:String(L.date)===String(date)};
+  });
+  const rowsToday=rows.filter(r=>r.isToday);
+  const staleKeys=rows.filter(r=>!r.isToday).map(r=>shortName(r.it)+'（截至 '+fdateM(r.L.date).slice(5)+'）');
+  const broad=rows.filter(r=>r.it.key!=='broker');
+  const broadToday=rowsToday.filter(r=>r.it.key!=='broker');
+  const sumN=(arr,f)=>arr.reduce((a,r)=>a+(f(r)||0),0);
+
+  const mvNow=sumN(rowsToday,r=>r.L.etf_mv_yi);
+  const mvPrev=sumN(rowsToday,r=>r.dMv!=null?r.L.etf_mv_yi-r.dMv:null);
+  const mvChg=mvNow-mvPrev;
+  const flowDay=sumN(rowsToday,r=>r.dFlow);
+  const net20=sumN(broad,r=>r.L.net20_yi);
+  const net60=sumN(broad,r=>r.L.net60_yi);
+  const priceEffect=mvChg-flowDay;
+  const idxLine=rowsToday.map(r=>`${shortName(r.it)} ${pctc(r.idxChg)}`).join('、');
+
+  // 本轮合计（不含证券 ETF，与面板口径一致）
+  const eps=box.episodes||{};
+  const epList=(box.items||[]).filter(i=>i.key!=='broker').map(i=>eps[i.key]).filter(Boolean);
+  const epSum=k=>epList.reduce((a,e)=>a+(e[k]||0),0);
+
+  // 异常扫描
+  const anomalies=[];
+  rows.forEach(r=>{
+    const nm=shortName(r.it);
+    if(!r.isToday){
+      if(r.rank!=null&&r.rank>=90)
+        anomalies.push({tone:'var(--orange)',t:`<b>${nm}</b>（份额截至 ${fdateM(r.L.date)}）ETF 规模 / 指数流通市值处于 2018 年以来 <b>${r.rank}% 分位</b>（历史高位，配置拥挤）`});
+      return;
+    }
+    if(r.dFlow!=null&&r.absMean&&Math.abs(r.dFlow)>=3*r.absMean&&Math.abs(r.dFlow)>=10){
+      anomalies.push({tone:r.dFlow>0?'var(--up)':'var(--down)',
+        t:`<b>${nm}</b> 单日估算净${r.dFlow>0?'申购':'赎回'} <b>${fmtSigned(r.dFlow)}</b>，为近 60 日单日均值的 ${(Math.abs(r.dFlow)/r.absMean).toFixed(1)} 倍`});
+    }
+    if(r.rank!=null&&r.rank>=90){
+      anomalies.push({tone:'var(--orange)',
+        t:`<b>${nm}</b> ETF 规模 / 指数流通市值 ${r.L.pct!=null?r.L.pct.toFixed(3)+'%':'--'}，处于 2018 年以来 <b>${r.rank}% 分位</b>（历史高位，配置拥挤）`});
+    } else if(r.rank!=null&&r.rank<=10){
+      anomalies.push({tone:'var(--accent)',
+        t:`<b>${nm}</b> 占比处于 2018 年以来 <b>${r.rank}% 分位</b>（历史低位，配置偏冷）`});
+    }
+    if(r.idxChg!=null&&r.dFlow!=null&&Math.abs(r.dFlow)>=5){
+      if(r.idxChg<0&&r.dFlow>0)
+        anomalies.push({tone:'var(--up)',t:`<b>${nm}</b> 指数 ${pctc(r.idxChg)} 但估算净申购 ${fmtSigned(r.dFlow)}，<b>逆势申购</b>（越跌越买）`});
+      else if(r.idxChg>0&&r.dFlow<0)
+        anomalies.push({tone:'var(--down)',t:`<b>${nm}</b> 指数 ${pctc(r.idxChg)} 但估算净赎回 ${fmtSigned(r.dFlow)}，<b>逢涨减持</b>`});
+    }
+    if(Math.abs(r.streak)>=5&&r.streakSign!==0){
+      anomalies.push({tone:r.streakSign>0?'var(--up)':'var(--down)',
+        t:`<b>${nm}</b> 连续 ${r.streak} 个交易日估算净${r.streakSign>0?'申购':'赎回'}`});
+    }
+  });
+
+  // 结论
+  const topIn=broadToday.slice().filter(r=>r.dFlow>0).sort((a,b)=>b.dFlow-a.dFlow)[0];
+  const topOut=broadToday.slice().filter(r=>r.dFlow<0).sort((a,b)=>a.dFlow-b.dFlow)[0];
+  let concl='', ctone='var(--accent)';
+  if(net20>0&&net60>0){
+    ctone='var(--up)';
+    concl=`宽基 ETF 20 日 <b>${fmtSigned(net20)}</b>、60 日 <b>${fmtSigned(net60)}</b>，增量资金延续流入，份额端对指数构成支撑。`;
+    if(topIn) concl+=`当日流入最多的是 <b>${shortName(topIn.it)}（${fmtSigned(topIn.dFlow)}）</b>。`;
+  } else if(net20<0&&net60<0){
+    ctone='var(--down)';
+    concl=`宽基 ETF 20 日 <b>${fmtSigned(net20)}</b>、60 日 <b>${fmtSigned(net60)}</b>，份额持续净赎回，需警惕资金撤离对指数的压制。`;
+    if(topOut) concl+=`当日流出最多的是 <b>${shortName(topOut.it)}（${fmtSigned(topOut.dFlow)}）</b>。`;
+  } else {
+    concl=`宽基 ETF 20 日 ${fmtSigned(net20)}、60 日 ${fmtSigned(net60)}，长短周期方向不一致，资金分歧较大，暂不宜单边解读。`;
+  }
+  if(Math.abs(flowDay)>=200&&net20!==0&&Math.sign(flowDay)!==Math.sign(net20)){
+    concl+=`<br/><b style="color:var(--orange)">背离提示</b>：当日估算 ${fmtSigned(flowDay)}，与 20 日资金方向相反，需确认是单日调仓换手还是趋势拐点，明日份额是验证关键。`;
+  }
+  const hi=rows.filter(r=>r.rank!=null&&r.rank>=90).map(r=>shortName(r.it));
+  if(hi.length) concl+=`<br/><b style="color:var(--orange)">注意</b>：${hi.join('、')} 的 ETF 占比已处历史 90% 分位以上，增量若放缓，回撤时赎回压力更大。`;
+  concl+='<br/><span style="color:var(--dim);font-size:13px">口径：规模 = 份额 × 收盘价；净申赎由“ETF 市值 / 指数流通市值”占比的日变化 × 折算系数估算，与交易所披露的份额申赎存在误差；份额数据为 T 日日终披露，当日数据可能仍待补采。单日估算噪声大，判断资金趋势以 20/60 日为主。</span>';
+
+  const sec=(tone,title,body)=>`<div style="border-left:3px solid ${tone};background:rgba(127,127,127,0.06);padding:10px 14px;border-radius:6px;margin-bottom:10px">`
+    +`<div style="font-size:13px;color:var(--c-axis);margin-bottom:6px">${title}</div>`
+    +`<div style="font-size:15.5px;line-height:1.95;color:var(--text)">${body}</div></div>`;
+
+  const rankColor=r=>r==null?'var(--dim)':r>=90?'var(--red)':r>=75?'var(--orange)':r<=10?'var(--green)':'var(--text)';
+  let tbl='<table class="limit-table" style="width:100%;font-size:12.5px"><thead><tr>'
+    +'<th>指数</th><th style="text-align:right">指数涨跌</th><th style="text-align:right">ETF 规模</th>'
+    +'<th style="text-align:right">规模变化</th><th style="text-align:right">当日净申赎</th>'
+    +'<th style="text-align:right">20 日</th><th style="text-align:right">60 日</th>'
+    +'<th style="text-align:right" title="ETF 市值 / 指数流通市值 在 2018 年以来的分位">占比分位</th></tr></thead><tbody>';
+  rows.forEach(r=>{
+    const L=r.L;
+    const hot=(r.dFlow!=null&&Math.abs(r.dFlow)>=100);
+    const _f=Math.abs(r.dFlow||0);
+    const _a=Math.min(0.36,0.04+0.30*Math.sqrt(_f/1200));
+    const hotBg=(r.dFlow!=null&&_f>=5)?('background:rgba('+(r.dFlow>0?'255,61,79':'0,230,118')+','+_a.toFixed(3)+');'):'';
+    tbl+='<tr style="'+hotBg+'"><td><b>'+shortName(r.it)+'</b><span style="color:var(--dim)">（'+r.it.n_etf+' 只）</span>'
+      +(r.isToday?'':'<span style="color:var(--orange);font-size:11.5px"> · 截至 '+fdateM(r.L.date)+'</span>')+'</td>'
+      +'<td style="text-align:right;color:'+col(r.idxChg)+'">'+pctc(r.idxChg)+'</td>'
+      +'<td style="text-align:right">'+fmtYi(L.etf_mv_yi)+'</td>'
+      +'<td style="text-align:right;color:'+col(r.dMv)+'">'+fmtSigned(r.dMv)+'</td>'
+      +'<td style="text-align:right;color:'+col(r.dFlow)+(hot?';font-weight:700':'')+'">'+fmtSigned(r.dFlow)+'</td>'
+      +'<td style="text-align:right;color:'+col(L.net20_yi)+'">'+fmtSigned(L.net20_yi)+'</td>'
+      +'<td style="text-align:right;color:'+col(L.net60_yi)+'">'+fmtSigned(L.net60_yi)+'</td>'
+      +'<td style="text-align:right;color:'+rankColor(r.rank)+'">'+(r.rank!=null?r.rank+'%':'--')+'</td></tr>';
+  });
+  tbl+='</tbody></table>';
+  tbl+='<div style="font-size:12px;color:var(--dim);margin:4px 0 0">底色深浅 = 当日净申赎规模，红=净申购、绿=净赎回，金额越大越深（≥±100 亿元加粗）</div>';
+
+  const ovTxt=`${fdate(date)}，已披露当日份额的 ${rowsToday.length} 个跟踪标的合计 ETF 规模 <b>${fmtYi(mvNow)}</b>，环比 <b style="color:${col(mvChg)}">${fmtSigned(mvChg)}</b>；`
+    +`其中价格波动贡献约 ${fmtSigned(priceEffect)}，份额变动（资金净申赎）估算 <b style="color:${col(flowDay)}">${fmtSigned(flowDay)}</b>。`
+    +`当日指数：${idxLine}。`
+    +(staleKeys.length?`<br/><span style="color:var(--orange);font-size:14px">份额尚未更新：${staleKeys.join('、')}，其当日数据不计入上述合计。</span>`:'');
+
+  let epTxt='';
+  if(epList.length){
+    const add=epSum('added_yi'), gap=epSum('gap_yi'), peak=epSum('peak_yi'), nowS=epSum('now_yi');
+    const gapPct=peak?-(gap/peak*100):0;
+    const top=rows.slice().sort((a,b)=>(eps[b.it.key]?.added_yi||0)-(eps[a.it.key]?.added_yi||0))[0];
+    let t=`本轮（自各自低点起）宽基 ETF 合计增持约 <b>${Math.round(add).toLocaleString()} 亿元</b>`;
+    if(top&&eps[top.it.key]) t+=`，其中 <b>${shortName(top.it)}</b> 贡献约 ${Math.round(eps[top.it.key].added_yi).toLocaleString()} 亿元`;
+    t+=`；当前合计规模 ${Math.round(nowS).toLocaleString()} 亿元，距各自历史峰值合计 ${Math.round(peak).toLocaleString()} 亿元还差 ${Math.round(gap).toLocaleString()} 亿元（缺口 ${Math.abs(gapPct).toFixed(0)}%）。`;
+    epTxt=t;
+  }
+
+  const anomTxt=anomalies.length
+    ? '<div style="line-height:2.1">'+anomalies.map(a=>'<div style="color:'+a.tone+'">· '+a.t+'</div>').join('')+'</div>'
+    : '各项指标均处于常态区间：单日申赎未超过近 60 日均值的 3 倍，占比分位介于 10%~90%，无连续 5 个交易日的单向申赎，也未出现量价背离。';
+
+  let html='<div class="limit-modal-box" style="width:min(1080px,96vw)">'
+    +'<div class="limit-modal-head"><span>'+fdate(date)+'综评'
+    +'<span style="font-size:12px;color:var(--dim);margin-left:8px">数据截至 '+fdateM(date)+' · 生成于 '+new Date().toLocaleString('zh-CN',{hour12:false})+'</span>'
+    +'</span><span style="display:flex;gap:8px">'
+    +'<button class="rule-btn" style="margin-left:0" onclick="copyNfgjReview()">复制</button>'
+    +'<button class="rule-btn" style="margin-left:0" onclick="closeNfgjReview()">关闭</button>'
+    +'</span></div>'
+    +'<div class="limit-modal-body" style="padding:14px 18px">';
+
+  html+=sec('var(--accent)','当日概况',ovTxt);
+  html+=sec('var(--accent)','资金进出（分指数）',tbl);
+  if(epTxt) html+=sec('var(--up)','合计增减（本轮）',epTxt);
+  html+=sec(anomalies.length?'var(--orange)':'var(--green)','异常情况',anomTxt);
+  html+=sec(ctone,'结论',concl);
+  html+='</div></div>';
+
+  // 纯文本版本（复制用）
+  const clean=s=>String(s).replace(/<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,'').trim();
+  let tblTxt='指数\t指数涨跌\tETF规模\t规模变化\t当日净申赎\t20日\t60日\t占比分位';
+  rows.forEach(r=>{
+    const L=r.L;
+    const hot=(r.dFlow!=null&&Math.abs(r.dFlow)>=100);
+    tblTxt+='\n'+[(hot?'★':'')+shortName(r.it)+'（'+r.it.n_etf+'只'+(r.isToday?'':'，截至'+fdateM(r.L.date))+'）',
+      pctc(r.idxChg), fmtYi(L.etf_mv_yi), fmtSigned(r.dMv), fmtSigned(r.dFlow),
+      fmtSigned(L.net20_yi), fmtSigned(L.net60_yi), r.rank!=null?r.rank+'%':'--'].join('\t');
+  });
+  const hotRows=rows.filter(r=>r.dFlow!=null&&Math.abs(r.dFlow)>=100).length;
+  const plainTxt=[
+    fdate(date)+'综评',
+    '数据截至 '+fdateM(date),
+    '',
+    '一、当日概况',
+    clean(ovTxt),
+    '',
+    '二、资金进出（分指数）',
+    tblTxt,
+    hotRows?'注：★ 为当日净申赎超过 ±100 亿元':'',
+    '',
+  ].concat(epTxt?['三、合计增减（本轮）',clean(epTxt),'']:[])
+   .concat([
+    '四、异常情况',
+    anomalies.length?anomalies.map((a,i)=>(i+1)+'. '+clean(a.t)).join('\n'):anomTxt,
+    '',
+    '五、结论',
+    clean(concl),
+  ]).join('\n');
+
+  let m=document.getElementById('nfgjReviewModal');
+  if(!m){
+    m=document.createElement('div');m.id='nfgjReviewModal';m.className='limit-modal';
+    document.body.appendChild(m);
+    m.onclick=e=>{if(e.target===m) closeNfgjReview();};
+  }
+  m.innerHTML=html;
+  m._plainText=plainTxt;
+  m.style.display='flex';
 }
 
 function sizeNfgjWrap(){

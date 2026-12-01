@@ -4,6 +4,13 @@
 """
 import os
 import sys
+# 绕过系统代理（akshare 内部 session 会读取环境代理，导致 ProxyError）
+os.environ["NO_PROXY"] = "*"
+os.environ["no_proxy"] = "*"
+os.environ.pop("HTTP_PROXY", None)
+os.environ.pop("HTTPS_PROXY", None)
+os.environ.pop("http_proxy", None)
+os.environ.pop("https_proxy", None)
 import traceback
 import yaml
 import json
@@ -946,6 +953,73 @@ def fetch_csindex_daily(code="000985", start="20180101"):
         if src in d.columns:
             out[dst] = pd.to_numeric(d[src], errors="coerce")
     out = out.dropna(subset=["日期", "收盘"]).sort_values("日期").reset_index(drop=True)
+
+    # 中证官网当日可能延迟发布：用东财日线补齐缺失的最新交易日
+    try:
+        import time as _tm
+        _exist0 = set(out["日期"].astype(str))
+        _tx = None
+        if str(code).startswith("000"):
+            try:
+                _tr = sess.get(f"https://qt.gtimg.cn/q=sh{code}",
+                               headers={"User-Agent": "Mozilla/5.0",
+                                        "Referer": "https://gu.qq.com/"},
+                               timeout=10, verify=False)
+                _tr.encoding = "gbk"
+                _t = _tr.text.strip()
+                if '="' in _t:
+                    _f = _t.split('="')[1].split('";')[0].split("~")
+                    if len(_f) > 34 and _f[30][:8] not in _exist0 and float(_f[3]) > 0:
+                        _tx = {"日期": _f[30][:4] + "-" + _f[30][4:6] + "-" + _f[30][6:8],
+                               "开盘": float(_f[5]), "收盘": float(_f[3]),
+                               "最高": float(_f[33]), "最低": float(_f[34]),
+                               "成交额": None}
+            except Exception:
+                _tx = None
+        if _tx:
+            out = pd.concat([out, pd.DataFrame([_tx])], ignore_index=True)
+            out = out.drop_duplicates("日期").sort_values("日期").reset_index(drop=True)
+            print(f"  [OK] 中证指数 {code} 用腾讯补齐 {_tx['日期']} {_tx['收盘']:.2f}")
+            print(f"  [OK] 中证指数 {code} 共 {len(out)} 条，最新 {out.iloc[-1]['日期']} {out.iloc[-1]['收盘']:.2f}")
+            return out
+    except Exception:
+        pass
+
+    try:
+        import time as _tm
+        _secid = ("1." if str(code).startswith(("000", "60")) else "0.") + str(code)
+        _ks = []
+        for _attempt in range(3):
+            try:
+                _r = sess.get("https://push2his.eastmoney.com/api/qt/stock/kline/get",
+                              params={"secid": _secid, "klt": 101, "fqt": 1, "lmt": 10,
+                                      "end": "20500101", "fields1": "f1,f2,f3",
+                                      "fields2": "f51,f52,f53,f54,f55,f57"},
+                              headers={"User-Agent": "Mozilla/5.0",
+                                       "Referer": "https://quote.eastmoney.com/"},
+                              timeout=20, verify=False)
+                _ks = ((_r.json() or {}).get("data") or {}).get("klines") or []
+                if _ks:
+                    break
+            except Exception:
+                _tm.sleep(2)
+                continue
+        _exist = set(out["日期"].astype(str))
+        _add = []
+        for k in _ks:
+            p = k.split(",")
+            if len(p) < 6 or p[0] in _exist:
+                continue
+            _add.append({"日期": p[0], "开盘": float(p[1]), "收盘": float(p[2]),
+                         "最高": float(p[3]), "最低": float(p[4]),
+                         "成交额": float(p[5]) / 1e8 if p[5] else None})
+        if _add:
+            out = pd.concat([out, pd.DataFrame(_add)], ignore_index=True)
+            out = out.drop_duplicates("日期").sort_values("日期").reset_index(drop=True)
+            print(f"  [OK] 中证指数 {code} 用东财补齐 {len(_add)} 条")
+    except Exception as _e:
+        print(f"  [WARN] 中证指数 {code} 东财补数失败 {type(_e).__name__}")
+
     print(f"  [OK] 中证指数 {code} 共 {len(out)} 条，最新 {out.iloc[-1]['日期']} {out.iloc[-1]['收盘']:.2f}")
     return out
 

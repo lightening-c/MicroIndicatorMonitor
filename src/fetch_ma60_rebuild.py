@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 import urllib3
 
+from fetch_ma60 import UNIVERSES, universe_members
+
 urllib3.disable_warnings()
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
@@ -83,9 +85,17 @@ def main():
         print("  [WARN] 股票列表异常，退出")
         return
 
+    members = universe_members(codes)
+    ukeys = [u for u, _ in UNIVERSES]
+    counts = {u: {p: [0] * n for p in PERIODS} for u in ukeys}
+    totals = {u: {p: [0] * n for p in PERIODS} for u in ukeys}
+    rev = {c: [] for c in codes}
+    for u in ukeys:
+        for c in members.get(u, ()):
+            if c in rev:
+                rev[c].append(u)
+
     lmt = n + max(PERIODS) + 20
-    counts = {p: [0] * n for p in PERIODS}
-    totals = {p: [0] * n for p in PERIODS}
     keep = {}
 
     done = 0
@@ -101,8 +111,10 @@ def main():
                 pre = [0.0] * (L + 1)
                 for k, v in enumerate(closes):
                     pre[k + 1] = pre[k] + v
+                unis = rev.get(code) or []
+                if not unis:
+                    continue
                 for p in PERIODS:
-                    cp, tp = counts[p], totals[p]
                     # 该股第 idx 根K线对应 dates[i2]，idx = L - n + i2
                     start_i = max(0, n - L)
                     for i2 in range(start_i, n):
@@ -110,23 +122,36 @@ def main():
                         if idx + 1 < p:
                             continue
                         ma = (pre[idx + 1] - pre[idx + 1 - p]) / p
-                        tp[i2] += 1
-                        if closes[idx] > ma:
-                            cp[i2] += 1
+                        hit = closes[idx] > ma
+                        for u in unis:
+                            totals[u][p][i2] += 1
+                            if hit:
+                                counts[u][p][i2] += 1
         print(f"  [INFO] 已处理 {done}/{len(codes)}")
 
-    out = {"date": dates[-1], "mas": {}}
-    for p in PERIODS:
-        hl = []
-        for i2, d in enumerate(dates):
-            if totals[p][i2] >= 500:
-                hl.append({"date": d, "above": counts[p][i2], "total": totals[p][i2],
-                           "pct": round(counts[p][i2] / totals[p][i2] * 100, 1)})
-        last = hl[-1] if hl else {}
-        out["mas"][str(p)] = {"date": last.get("date"), "above": last.get("above"),
-                              "total": last.get("total"), "pct": last.get("pct"), "hist": hl}
-        print(f"  [OK] MA{p}: {last.get('above')}/{last.get('total')}"
-              f"（{last.get('pct')}%），历史 {len(hl)} 天")
+    def _build(u, min_total):
+        res = {}
+        floor = "2019-12-01" if u == "star50" else "0000"
+        for p in PERIODS:
+            hl = []
+            for i2, d in enumerate(dates):
+                if d >= floor and totals[u][p][i2] >= min_total:
+                    hl.append({"date": d, "above": counts[u][p][i2], "total": totals[u][p][i2],
+                               "pct": round(counts[u][p][i2] / totals[u][p][i2] * 100, 1)})
+            last = hl[-1] if hl else {}
+            res[str(p)] = {"date": last.get("date"), "above": last.get("above"),
+                           "total": last.get("total"), "pct": last.get("pct"), "hist": hl}
+        return res
+
+    out = {"date": dates[-1], "mas": _build("all", 500), "unis": {}}
+    for uk, uname in UNIVERSES:
+        if uk == "all":
+            continue
+        out["unis"][uk] = {"name": uname, "mas": _build(uk, 10 if uk=="star50" else 100)}
+        m = out["unis"][uk]["mas"]["60"]
+        print(f"  [OK] {uname} MA60: {m.get('above')}/{m.get('total')}（{m.get('pct')}%）")
+    m60 = out["mas"]["60"]
+    print(f"  [OK] 中证全指 MA60: {m60.get('above')}/{m60.get('total')}（{m60.get('pct')}%）")
 
     m60 = out["mas"]["60"]
     out.update({"above": m60.get("above"), "total": m60.get("total"),
