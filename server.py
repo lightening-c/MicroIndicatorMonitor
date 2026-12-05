@@ -512,7 +512,7 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
 
 def main():
     port = int(os.environ.get("PORT", "4323"))
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", port), APIHandler)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), APIHandler)
     log(f"服务器启动 http://localhost:{port} (python={PYTHON})")
     start_realtime_thread()
     threading.Thread(target=_intraday_loop, daemon=True).start()
