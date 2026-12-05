@@ -268,23 +268,40 @@ body::after {
 .overview-grid .fg-bar-wrap { height:8px; max-width:220px; }
 .overview-grid .fg-desc { font-size:12px; }
 @media (max-width:900px) { .overview-grid { grid-template-columns:1fr; } }
+/* 统一页眉（VPS 部署版） */
+.header{display:flex;align-items:center;gap:20px;padding:10px 20px;min-height:63px;background:rgba(10,24,38,.97);border:0;border-bottom:1px solid rgba(255,255,255,.08);border-radius:0;margin-bottom:12px;box-shadow:0 8px 30px rgba(3,12,20,.18);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.header-brand{display:flex;align-items:center;gap:10px;color:#f8fafc;text-decoration:none;white-space:nowrap}
+.header-brand-mark{width:34px;height:34px;display:block;object-fit:contain}
+.header-brand-copy{display:flex;flex-direction:column;line-height:1.05}
+.header-brand-copy strong{font-size:15px;letter-spacing:.08em;font-weight:650}
+.header-brand-copy small{margin-top:5px;font-size:7px;letter-spacing:.22em;color:#7890a3}
+.header .clock{font-family:'Orbitron',sans-serif;font-size:.78rem;color:#9fb3c3;letter-spacing:.04em;margin-right:6px;white-space:nowrap}
+.header .actions{display:flex;gap:6px;align-items:center;margin-left:auto;white-space:nowrap}
+.header .actions .btn{padding:4px 10px;border-radius:6px;font-size:11px;border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:#cbd5e1}
+.header .actions .btn:hover{color:#fff;background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.22)}
+.status-dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+.status-dot.running{background:var(--yellow);animation:pulse 1s infinite}
+@media (max-width:768px){.header{flex-direction:row;gap:8px;padding:10px 12px}.header-brand-copy small{display:none}.header .clock{display:none}.header .actions .btn{padding:4px 8px;font-size:10px}}
 </style>
 </head>
 <body>
 <canvas id="particles"></canvas>
 <div id="app">
   <div class="topbar">
-  <div class="header">
-    <h1>◆ 微观指标</h1>
-    <div class="clock" id="clock">--</div>
+  <header class="header">
+    <a class="header-brand" href="https://shuliquant.com/" aria-label="返回术理量化首页">
+      <img class="header-brand-mark" src="/assets/favicon.ico?v=2" alt="">
+      <span class="header-brand-copy"><strong>术理资管</strong><small>ASSET INTELLIGENCE</small></span>
+    </a>
     <div class="actions">
+      <div class="clock" id="clock">--</div>
       <div class="status-dot" id="dot" title="服务状态"></div>
-      <button class="btn" id="themeBtn" onclick="toggleTheme()">浅色</button>
       <span id="intradayBadge" style="display:none;font-size:12px;color:var(--orange);border:1px solid var(--orange);border-radius:10px;padding:1px 8px"></span>
-      <span style="font-size:12px;color:var(--text)" id="updateLabel">就绪</span>
-      <button class="btn" onclick="syncUpdate()">▲ 同步更新</button>
+      <span style="display:none" id="updateLabel">就绪</span>
+      <button class="btn" id="themeBtn" onclick="toggleTheme()">深色模式</button>
+      <button class="btn" type="button" id="syncBtn" onclick="syncUpdate()" title="重新采集微观指标与 ETF 资金数据">同步更新</button>
     </div>
-  </div>
+  </header>
 
   <div id="freshBar" style="display:none;margin:0 0 10px;padding:6px 12px;border:1px solid var(--orange);border-radius:8px;color:var(--orange);font-size:13px;background:rgba(255,150,0,0.06)"></div>
   <div class="tabs">

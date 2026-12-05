@@ -14,6 +14,16 @@ _LIMIT_FIELDS = ("code", "name", "board", "industry", "chg", "price", "amount_yi
                  "mv_yi", "float_mv_yi", "float_pct", "list_date")
 
 
+def _sample_rows(rows, limit):
+    """Uniformly sample a list to `limit` points, keeping the full time span."""
+    if not isinstance(rows, list) or len(rows) <= limit:
+        return rows if isinstance(rows, list) else []
+    if limit <= 1:
+        return rows[-1:]
+    last = len(rows) - 1
+    return [rows[round(i * last / (limit - 1))] for i in range(limit)]
+
+
 def _enrich_sw_tree(data):
     """把涨停/跌停明细按申万三级行业注入行业树，并用涨停池口径重算各级家数。
 
@@ -106,14 +116,25 @@ def build():
     for key in ["major_indices", "broad_indices", "style_indices", "industry_indices"]:
         for ind in data.get(key, []):
             ts = ind.get("ts_data", [])
-            keep = 3000 if key in ("major_indices", "broad_indices") else 60   # 自定义走势图需要长历史
+            keep = 500 if key in ("major_indices", "broad_indices") else 60
             if len(ts) > keep:
                 ind["ts_data"] = ts[-keep:]
     for entry in data.get("etf_valuation", []):
         ts = entry.get("ts_data", [])
         if len(ts) > 120:
             entry["ts_data"] = ts[-120:]
-    # 情绪页有时区间选择器，融资余额保留全历史（由前端按区间裁剪）
+
+    # 长序列抽样：近期逐日保留，早期等距抽样，保持趋势形状
+    for item in (data.get("nfgj") or {}).get("items", []):
+        ts = item.get("ts")
+        if isinstance(ts, list) and len(ts) > 262:
+            item["ts"] = _sample_rows(ts[:-242], 20) + ts[-242:]
+    proxy = (data.get("market_crowding") or {}).get("proxy")
+    if isinstance(proxy, dict) and isinstance(proxy.get("ts_data"), list):
+        proxy["ts_data"] = _sample_rows(proxy["ts_data"], 300)
+    for item in (data.get("sentiment") or {}).values():
+        if isinstance(item, dict) and isinstance(item.get("ts_data"), list):
+            item["ts_data"] = _sample_rows(item["ts_data"], 300)
 
     with open(TRIM_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)

@@ -444,12 +444,23 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
         else:
             self._serve_file(None)
 
+    def do_HEAD(self):
+        if self.path == "/":
+            self.path = "/dashboard.html"
+        self._serve_file(None)
+
     def _serve_file(self, mime):
-        """Serve a static file with proper MIME type.
-        Never blocks — writes response synchronously."""
+        """Serve a static file with ETag/304 so repeat visits stay fast."""
         file_path = self.translate_path(self.path)
         if not os.path.isfile(file_path):
             self.send_error(404, "Not Found")
+            return
+        st = os.stat(file_path)
+        etag = f'"{st.st_mtime_ns}-{st.st_size}"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
             return
         try:
             with open(file_path, "rb") as f:
@@ -463,11 +474,16 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_header("Content-Type", "application/javascript; charset=utf-8")
             elif file_path.endswith(".css"):
                 self.send_header("Content-Type", "text/css; charset=utf-8")
-            self.send_header("Content-Length", len(body))
+            elif file_path.endswith(".html"):
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("ETag", etag)
+            self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
+            self.send_header("Cache-Control", "public, max-age=0, must-revalidate")
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
         except Exception as e:
             self.send_error(500, str(e))
 
