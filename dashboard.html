@@ -70,7 +70,7 @@ body::after {
   background: repeating-linear-gradient(0deg, rgba(0,229,255,0.015) 0px, transparent 2px, transparent 4px);
   pointer-events:none; z-index:999;
 }
-#app { position:relative; z-index:1; padding:10px 24px 30px; max-width:1600px; margin:0 auto; }
+#app { position:relative; z-index:1; padding:10px 32px 30px; max-width:1200px; margin:0 auto; }
 .topbar {
   position:sticky; top:0; z-index:60; background:var(--bg);
   padding-top:10px; margin-top:-10px;
@@ -272,7 +272,7 @@ body::after {
 .overview-grid .fg-desc { font-size:12px; }
 @media (max-width:900px) { .overview-grid { grid-template-columns:1fr; } }
 /* 统一页眉（VPS 部署版） */
-.header{display:flex;align-items:center;gap:20px;padding:10px 20px;min-height:63px;background:rgba(10,24,38,.97);border:0;border-bottom:1px solid rgba(255,255,255,.08);border-radius:0;margin-bottom:12px;box-shadow:0 8px 30px rgba(3,12,20,.18);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.header{position:relative;left:50%;width:100vw;margin:0 0 12px -50vw;display:flex;align-items:center;gap:20px;padding:10px 24px;min-height:63px;background:rgba(10,24,38,.97);border:0;border-bottom:1px solid rgba(255,255,255,.08);border-radius:0;box-shadow:0 8px 30px rgba(3,12,20,.18);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 .header-brand{display:flex;align-items:center;gap:10px;color:#f8fafc;text-decoration:none;white-space:nowrap}
 .header-brand-mark{width:34px;height:34px;display:block;object-fit:contain}
 .header-brand-copy{display:flex;flex-direction:column;line-height:1.05}
