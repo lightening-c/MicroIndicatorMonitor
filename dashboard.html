@@ -283,7 +283,10 @@ body::after {
 .header .actions .btn{padding:4px 10px;border-radius:6px;font-size:11px;border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:#cbd5e1}
 .header .actions .btn:hover{color:#fff;background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.22)}
 .status-dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+.status-dot.online{background:var(--green)}
 .status-dot.running{background:var(--yellow);animation:pulse 1s infinite}
+.status-dot.offline{background:var(--red)}
+.status-dot.checking{background:var(--gray)}
 @media (max-width:768px){.header{flex-direction:row;gap:8px;padding:10px 12px}.header-brand-copy small{display:none}.header .clock{display:none}.header .actions .btn{padding:4px 8px;font-size:10px}}
 </style>
 </head>
@@ -3311,11 +3314,14 @@ function pollStatus(){
 }
 
 function initStatus(){
-  fetch('/api/status').then(r=>r.json()).then(j=>{
-    const dot=document.getElementById('dot'), label=document.getElementById('updateLabel');
-    if(j.running){ dot.classList.add('running'); label.textContent='更新中...'; }
-    else{ label.textContent=j.last_update||'就绪'; }
-  }).catch(()=>{});
+  const dot=document.getElementById('dot'), label=document.getElementById('updateLabel');
+  function apply(){
+    fetch('/api/status',{cache:'no-store'}).then(r=>r.json()).then(j=>{
+      if(j.running){ dot.className='status-dot running'; dot.title='数据在线 · 正在同步更新'; label.textContent='更新中...'; }
+      else { dot.className='status-dot online'; dot.title='数据在线'+(j.last_update?' · 最近更新 '+j.last_update:''); label.textContent=j.last_update||'就绪'; }
+    }).catch(()=>{ dot.className='status-dot offline'; dot.title='数据服务连接失败'; });
+  }
+  apply(); setInterval(apply,30000);
 }
 
 applyTheme((()=>{try{return localStorage.getItem('theme')||'dark'}catch(e){return 'dark'}})());
