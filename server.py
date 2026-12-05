@@ -48,6 +48,65 @@ if os.path.exists(UPDATE_LOG):
         pass
 
 
+def sample_rows(rows, limit):
+    if not isinstance(rows, list) or len(rows) <= limit:
+        return rows if isinstance(rows, list) else []
+    if limit <= 1:
+        return rows[-1:]
+    last = len(rows) - 1
+    return [rows[round(index * last / (limit - 1))] for index in range(limit)]
+
+
+def miniapp_snapshot():
+    """Return the public dashboard fields with mobile-sized historical series."""
+    source = json.loads(open(os.path.join(DATA_DIR, "analysis_trimmed.json"), encoding="utf-8").read())
+    keys = (
+        "update_time", "major_indices", "broad_indices", "style_indices", "industry_indices",
+        "etf_valuation", "sentiment", "market_crowding", "nfgj", "fear_greed_index", "market_breadth",
+    )
+    data = {key: source[key] for key in keys if key in source}
+    for key in ("major_indices", "broad_indices", "style_indices", "industry_indices"):
+        for item in data.get(key, []):
+            item["ts_data"] = sample_rows(item.get("ts_data", []), 60)
+    for item in data.get("etf_valuation", []):
+        item["ts_data"] = sample_rows(item.get("ts_data", []), 90)
+    for item in data.get("sentiment", {}).values():
+        item["ts_data"] = sample_rows(item.get("ts_data", []), 120)
+
+    proxy = data.get("market_crowding", {}).get("proxy")
+    if isinstance(proxy, dict):
+        keep = ("date", "small", "micro", "csi800", "hs300", "zz500", "other", "bj")
+        proxy["ts_data"] = [
+            {key: point[key] for key in keep if key in point}
+            for point in sample_rows(proxy.get("ts_data", []), 120)
+        ]
+
+    source_nfgj = data.get("nfgj", {})
+    nfgj = {
+        key: source_nfgj[key]
+        for key in ("buckets", "narratives")
+        if key in source_nfgj
+    }
+    nfgj["items"] = []
+    for source_item in source_nfgj.get("items", []):
+        item = {
+            key: source_item[key]
+            for key in ("key", "name", "latest", "float_mv_yi", "float_mv_wanyi", "n_etf", "conv_yi_per_pp")
+            if key in source_item
+        }
+        series = source_item.get("ts", [])
+        recent = series[-242:]
+        older = sample_rows(series[:-242], 20) if len(series) > 242 else []
+        keep = ("date", "pct", "idx_level", "amt_diff", "etf_mv_yi", "d20", "d60")
+        item["ts"] = [
+            {key: point[key] for key in keep if key in point}
+            for point in older + recent
+        ]
+        nfgj["items"].append(item)
+    data["nfgj"] = nfgj
+    return data
+
+
 def _run_step(name, script, timeout):
     """Run one pipeline step, streaming its output to data/pipeline.log.
 
@@ -371,6 +430,12 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json(200, fetch_rt.load_snapshot(max_age=60))
             except Exception as e:
                 self.send_json(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        elif parsed == "/api/miniapp/snapshot":
+            try:
+                self.send_json(200, miniapp_snapshot(), cache="public, max-age=60")
+            except Exception as e:
+                log(f"[MINIAPP] 快照生成失败 {type(e).__name__}: {e}")
+                self.send_json(503, {"ok": False, "error": "mini-program snapshot unavailable"})
         elif parsed in ("/", "/dashboard.html", "/index.html"):
             self.path = "/dashboard.html"
             self._serve_file("text/html; charset=utf-8")
@@ -406,12 +471,14 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             self.send_error(500, str(e))
 
-    def send_json(self, code, data):
+    def send_json(self, code, data, cache=None):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", len(body))
         self.send_header("Access-Control-Allow-Origin", "*")
+        if cache:
+            self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(body)
 
@@ -427,7 +494,7 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def main():
-    port = 4323
+    port = int(os.environ.get("PORT", "4323"))
     server = http.server.ThreadingHTTPServer(("0.0.0.0", port), APIHandler)
     log(f"服务器启动 http://localhost:{port} (python={PYTHON})")
     start_realtime_thread()

@@ -1576,6 +1576,7 @@ def run_analysis():
               f"60日 {mtrack['net60_yi']:+,.0f} 亿")
 
     # ── 8.5 市场拥挤度 ──
+    results["market_crowding"] = {"latest_crowding": None, "ts_data": []}
     crowding_file = os.path.join(DATA_DIR, "market_crowding.csv")
     if os.path.exists(crowding_file):
         try:

@@ -1,0 +1,83 @@
+server {
+    listen 80;
+    listen [::]:80;
+    server_name indicator.micro.shuliquant.com;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name indicator.micro.shuliquant.com;
+
+    ssl_certificate /etc/letsencrypt/live/indicator.micro.shuliquant.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/indicator.micro.shuliquant.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
+
+    # Only the trimmed dashboard snapshot is public; keep source and runtime files private.
+    location ~ (^|/)\. {
+        return 404;
+    }
+    location ~* \.(?:py|pyc|pyo|ya?ml|toml|ini|log|csv|service|sh|bat|md)$ {
+        return 404;
+    }
+    location = /requirements.txt {
+        return 404;
+    }
+    location = /data/analysis_trimmed.json {
+        proxy_pass http://127.0.0.1:4323;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location ^~ /data/ {
+        return 404;
+    }
+    location ^~ /src/ {
+        return 404;
+    }
+    location ^~ /deploy/ {
+        return 404;
+    }
+
+    location = /api/update {
+        limit_req zone=indicator_update burst=1 nodelay;
+        limit_req_status 429;
+        client_max_body_size 1k;
+        proxy_pass http://127.0.0.1:4323;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 360s;
+        proxy_send_timeout 360s;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:4323;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 360s;
+        proxy_send_timeout 360s;
+    }
+}
