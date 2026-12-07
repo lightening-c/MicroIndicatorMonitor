@@ -1972,9 +1972,16 @@ def fetch_margin_data():
                 else:
                     merged["沪市融资余额"] = merged["沪深融资余额"]
                 merged["深市融资余额"] = merged["日期"].map(sz)
-                both = merged.dropna(subset=["深市融资余额"]).copy()
+                # 深交所当日尚未披露时沿用最近一次数值，避免最新一天被整行丢弃
+                missing_sz = merged["深市融资余额"].isna()
+                if missing_sz.any():
+                    merged["深市融资余额"] = merged["深市融资余额"].ffill()
+                    carried = merged.loc[missing_sz & merged["深市融资余额"].notna(), "日期"].tolist()
+                    if carried:
+                        print(f"  [WARN] 深市未披露，沿用前值 {len(carried)} 天，最新 {carried[-1]}")
+                merged["沪深融资余额"] = merged["沪市融资余额"] + merged["深市融资余额"]
+                both = merged.dropna(subset=["沪深融资余额"]).copy()
                 if len(both) > 100:
-                    both["沪深融资余额"] = both["沪市融资余额"] + both["深市融资余额"]
                     merged = both[["日期", "沪深融资余额", "沪市融资余额", "深市融资余额"]]
                     print(f"  [INFO] 已合并深市：{len(merged)} 天，最新 "
                           f"{merged['日期'].iloc[-1]} 合计 {float(merged['沪深融资余额'].iloc[-1]):.0f} 亿元")

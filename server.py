@@ -12,6 +12,11 @@ import time
 import traceback
 from datetime import datetime
 
+# VPS 系统时区为 UTC；统一按中国市场时区调度定时任务
+if hasattr(time, "tzset"):
+    os.environ["TZ"] = "Asia/Shanghai"
+    time.tzset()
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SRC_DIR = os.path.join(BASE_DIR, "src")
 if SRC_DIR not in sys.path:
@@ -121,11 +126,16 @@ def _run_step(name, script, timeout):
     with open(pipeline_log, "a", encoding="utf-8", errors="replace") as out:
         out.write(f"\n{'='*60}\n[{datetime.now():%Y-%m-%d %H:%M:%S}] {name} 开始\n")
         out.flush()
+        popen_kwargs = {}
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
         proc = subprocess.Popen(
             [PYTHON, script_path],
             stdout=out, stderr=subprocess.STDOUT,
             cwd=BASE_DIR, text=True, encoding="utf-8", errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            **popen_kwargs,
         )
         try:
             code = proc.wait(timeout=timeout)
@@ -133,8 +143,15 @@ def _run_step(name, script, timeout):
             out.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {name} 结束 退出码={code}\n")
         except subprocess.TimeoutExpired:
             # 杀掉整个进程树，否则遗留进程会继续占用文件和网络
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                           capture_output=True)
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                               capture_output=True)
+            else:
+                import signal
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except Exception:
+                    proc.kill()
             proc.wait(timeout=30)
             out.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {name} 超时 {timeout}s，已终止\n")
             out.flush()
@@ -510,6 +527,29 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
         print(f"[{datetime.now().strftime('%H:%M:%S')}] {args[0]}")
 
 
+def _daily_update_loop():
+    """工作日 18:00 后跑一次完整采集/分析/构建，确保情绪与资金数据每日刷新。"""
+    time.sleep(10)
+    done = set()
+    while True:
+        try:
+            now = datetime.now()
+            today = now.strftime("%Y%m%d")
+            if now.weekday() < 5 and now.hour >= 18 and today not in done:
+                last = STATUS.get("last_update") or ""
+                if last[:10] == now.strftime("%Y-%m-%d") and (STATUS.get("last_result") or {}).get("success"):
+                    done.add(today)
+                elif not STATUS["running"]:
+                    done.add(today)
+                    log("[SCHEDULE] 工作日 18:00 完整数据更新")
+                    threading.Thread(target=run_update, daemon=True).start()
+            if len(done) > 10:
+                done = {today}
+        except Exception as e:
+            log(f"[SCHEDULE] 异常 {type(e).__name__}: {e}")
+        time.sleep(60)
+
+
 def main():
     port = int(os.environ.get("PORT", "4323"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), APIHandler)
@@ -519,6 +559,7 @@ def main():
     threading.Thread(target=_margin_recheck_loop, daemon=True).start()
     threading.Thread(target=_morning_catchup_loop, daemon=True).start()
     threading.Thread(target=_evening_recheck_loop, daemon=True).start()
+    threading.Thread(target=_daily_update_loop, daemon=True).start()
     print(f"\n{'='*60}")
     print(f"  微观指标跟踪服务器")
     print(f"  http://localhost:{port}")
