@@ -1650,11 +1650,20 @@ def fetch_turnover_total(beg="20180101"):
     if em_ok and len(frames) == 2:
         df = frames[0].merge(frames[1], on="日期", how="inner")
     else:
-        # 东财不可用：沿用本地历史，最新一天由新浪实时报价补齐
+        # 东财不可用：沿用本地历史；没有历史时用中证全指成交额做种子
         hist = os.path.join(DATA_DIR, "turnover_all.csv")
-        if not os.path.exists(hist):
-            raise RuntimeError("东财与本地历史均不可用")
-        df = pd.read_csv(hist, dtype={"日期": str})[["日期", "沪市成交额", "深市成交额"]]
+        if os.path.exists(hist):
+            df = pd.read_csv(hist, dtype={"日期": str})[["日期", "沪市成交额", "深市成交额"]]
+        else:
+            alt = os.path.join(DATA_DIR, "zzall.csv")
+            if not os.path.exists(alt):
+                raise RuntimeError("东财与本地历史均不可用")
+            a = pd.read_csv(alt, dtype={"日期": str}).dropna(subset=["日期", "成交额"])
+            df = pd.DataFrame({
+                "日期": a["日期"],
+                "沪市成交额": pd.to_numeric(a["成交额"], errors="coerce"),
+                "深市成交额": 0.0,
+            })
 
     # 当天数据一律用新浪实时报价校准（东财日线当晚常滞留在盘中值）
     q = _sina_quote(["sh000001", "sz399106"])
