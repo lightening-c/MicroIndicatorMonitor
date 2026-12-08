@@ -1494,7 +1494,17 @@ def _calibrate_cap():
         rows, _ = _qq_rank_rows()
         if not rows:
             raise RuntimeError("腾讯行情为空")
-        mv_all = sum(float(x.get("ltsz") or 0) for x in rows)  # 亿元（沪深）
+        mv_main = sum(float(x.get("ltsz") or 0) for x in rows)  # 亿元（沪深主板+创业板）
+        # 腾讯 aStock 不含科创板，用上交所官方列表补齐
+        mv_star = 0.0
+        try:
+            kcb = ak.stock_info_sh_name_code(symbol="科创板")
+            kcb_codes = ["sh" + str(c).zfill(6) for c in kcb["证券代码"].astype(str).tolist()]
+            if kcb_codes:
+                mv_star, _ = _tencent_float_mv(kcb_codes)
+        except Exception as e:
+            print(f"  [WARN] 科创板市值补齐失败 {type(e).__name__}")
+        mv_all = mv_main + mv_star
         mv_bj = mv_bj50 = None
         try:
             fn = getattr(ak, "stock_info_bj_name_code", None)
