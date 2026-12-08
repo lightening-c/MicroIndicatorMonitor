@@ -1219,8 +1219,58 @@ def _load_sw_map():
         return {}
 
 
+def _breadth_qq():
+    """腾讯全市场快照（分页并发），返回涨跌幅/名称/代码/现价/量比/成交额/换手。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    url = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    base = {"board_code": "aStock", "sort_type": "price", "direct": "down", "count": "100"}
+
+    def page(offset):
+        for _ in range(3):
+            try:
+                r = requests.get(url, params={**base, "offset": str(offset)},
+                                 headers=headers, timeout=15)
+                data = (r.json() or {}).get("data") or {}
+                return data.get("rank_list") or [], int(data.get("total") or 0)
+            except Exception:
+                time.sleep(0.4)
+        return [], 0
+
+    rows, total = page(0)
+    if not rows:
+        return None
+    pages = min(100, (total + 99) // 100) if total else 1
+    if pages > 1:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for more, _ in ex.map(page, range(100, pages * 100, 100)):
+                rows.extend(more)
+    if total and len(rows) < total * 0.98:
+        raise RuntimeError(f"腾讯样本不完整 {len(rows)}/{total}")
+
+    def series(key, scale=1.0):
+        vals = []
+        for x in rows:
+            try:
+                v = float(x.get(key))
+            except (TypeError, ValueError):
+                v = None
+            vals.append(v * scale if v is not None else None)
+        return pd.Series(vals, dtype="float64")
+
+    code = pd.Series([str(x.get("code") or "")[-6:] for x in rows])
+    name = pd.Series([str(x.get("name") or "") for x in rows])
+    chg = series("zdf")
+    px = series("zxj")
+    vr = series("lb")
+    amt = series("turnover", 1e4)
+    tr = series("hsl")
+    return chg, name, code, px, vr, amt, tr
+
+
 def fetch_market_breadth():
-    """市场宽度：涨跌家数 + 涨跌停数。主源新浪快照，备用东财；非交易日跳过。"""
+    """市场宽度：涨跌家数 + 涨跌停数。主源东财并发快照，新浪兜底；非交易日跳过。"""
     print("\n>> 采集: 市场宽度数据")
     now = datetime.now()
     # 日期规则：交易日开盘后（09:25 起）用当天；周末或开盘前用最近交易日
@@ -1237,34 +1287,33 @@ def fetch_market_breadth():
 
     chg = name = code = px = vr = amt = tr = None
     try:
-        d = ak.stock_zh_a_spot()
-        code = d["代码"].astype(str)
-        name = d["名称"].astype(str)
-        chg = pd.to_numeric(d["涨跌幅"], errors="coerce")
-        if "最新价" in d.columns:
-            px = pd.to_numeric(d["最新价"], errors="coerce")
-        if chg.notna().sum() < 1000:
-            raise RuntimeError("新浪样本不足")
-        src = "新浪"
-        # 新浪快照无「量比/成交额/换手率」，用东财分页快照补齐
-        em = _breadth_em()
-        if em:
-            _, _, ecode, epx, evr, eamt, etr = em
-            m = dict(zip(ecode.astype(str).str[-6:].str.zfill(6), zip(epx, evr, eamt, etr)))
-            keys = code.astype(str).str[-6:].str.zfill(6)
-            px = keys.map(lambda c: m.get(c, (None, None, None, None))[0])
-            vr = keys.map(lambda c: m.get(c, (None, None, None, None))[1])
-            amt = keys.map(lambda c: m.get(c, (None, None, None, None))[2])
-            tr = keys.map(lambda c: m.get(c, (None, None, None, None))[3])
+        got = _breadth_qq()
+        if not got:
+            raise RuntimeError("腾讯快照为空")
+        chg, name, code, px, vr, amt, tr = got
+        src = "腾讯"
     except Exception as e:
-        print(f"  [WARN] 新浪快照失败 {type(e).__name__}，改用东财")
+        print(f"  [WARN] 腾讯快照失败 {type(e).__name__}，改用东财")
         try:
             got = _breadth_em()
-            if got:
-                chg, name, code, px, vr, amt, tr = got
-                src = "东财"
+            if not got:
+                raise RuntimeError("东财快照为空")
+            chg, name, code, px, vr, amt, tr = got
+            src = "东财"
         except Exception as e2:
-            print(f"  [ERR] 东财也失败 {type(e2).__name__}")
+            print(f"  [WARN] 东财快照失败 {type(e2).__name__}，改用新浪")
+            try:
+                d = ak.stock_zh_a_spot()
+                code = d["代码"].astype(str)
+                name = d["名称"].astype(str)
+                chg = pd.to_numeric(d["涨跌幅"], errors="coerce")
+                if "最新价" in d.columns:
+                    px = pd.to_numeric(d["最新价"], errors="coerce")
+                if chg.notna().sum() < 1000:
+                    raise RuntimeError("新浪样本不足")
+                src = "新浪"
+            except Exception as e3:
+                print(f"  [ERR] 新浪也失败 {type(e3).__name__}")
     if chg is None:
         return None
 
