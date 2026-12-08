@@ -1219,8 +1219,8 @@ def _load_sw_map():
         return {}
 
 
-def _breadth_qq():
-    """腾讯全市场快照（分页并发），返回涨跌幅/名称/代码/现价/量比/成交额/换手。"""
+def _qq_rank_rows():
+    """腾讯 A 股（沪深）全市场快照原始行。"""
     from concurrent.futures import ThreadPoolExecutor
 
     url = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
@@ -1240,12 +1240,20 @@ def _breadth_qq():
 
     rows, total = page(0)
     if not rows:
-        return None
+        return [], 0
     pages = min(100, (total + 99) // 100) if total else 1
     if pages > 1:
         with ThreadPoolExecutor(max_workers=8) as ex:
             for more, _ in ex.map(page, range(100, pages * 100, 100)):
                 rows.extend(more)
+    return rows, total
+
+
+def _breadth_qq():
+    """腾讯全市场快照，返回涨跌幅/名称/代码/现价/量比/成交额/换手。"""
+    rows, total = _qq_rank_rows()
+    if not rows:
+        return None
     if total and len(rows) < total * 0.98:
         raise RuntimeError(f"腾讯样本不完整 {len(rows)}/{total}")
 
@@ -1483,16 +1491,24 @@ def _calibrate_cap():
         except Exception:
             pass
     try:
-        d = ak.stock_zh_a_spot()
-        d["代码"] = d["代码"].astype(str)
-        allc = [c for c in d["代码"].tolist() if c[:2] in ("sh", "sz", "bj")]
-        bjc = [c for c in allc if c[:2] == "bj"]
-        shc = [c for c in allc if c[:2] != "bj"]
-        mv_all, _ = _tencent_float_mv(shc)
-        mv_bj, _ = _tencent_float_mv(bjc)
-        cons = ak.index_stock_cons_csindex(symbol="899050")
-        bj50_codes = set("bj" + str(c).zfill(6) for c in cons["成分券代码"])
-        mv_bj50, _ = _tencent_float_mv([c for c in bjc if c in bj50_codes])
+        rows, _ = _qq_rank_rows()
+        if not rows:
+            raise RuntimeError("腾讯行情为空")
+        mv_all = sum(float(x.get("ltsz") or 0) for x in rows)  # 亿元（沪深）
+        mv_bj = mv_bj50 = None
+        try:
+            fn = getattr(ak, "stock_info_bj_name_code", None)
+            if fn is None:
+                raise RuntimeError("缺少北交所列表接口")
+            bj = fn()
+            codes = ["bj" + str(c).zfill(6) for c in bj["代码"].astype(str).tolist()]
+            if codes:
+                mv_bj, _ = _tencent_float_mv(codes)
+                cons = ak.index_stock_cons_csindex(symbol="899050")
+                bj50_codes = set("bj" + str(c).zfill(6) for c in cons["成分券代码"])
+                mv_bj50, _ = _tencent_float_mv([c for c in codes if c in bj50_codes])
+        except Exception as e:
+            print(f"  [WARN] 北交所市值标定失败 {type(e).__name__}，沿用缓存")
 
         def _close(code):
             r = requests.get("https://www.csindex.com.cn/csindex-home/perf/index-perf",
@@ -1505,10 +1521,25 @@ def _calibrate_cap():
         lv985, lvbj = _close("000985"), _close("899050")
         if not lv985 or not lvbj or mv_all <= 0:
             return None
+        if mv_bj:
+            k_bj = mv_bj * 1e8 / lvbj
+            r50 = (mv_bj50 / mv_bj) if mv_bj else 0.34
+        else:
+            prev = {}
+            if os.path.exists(CAP_CALIB):
+                try:
+                    prev = _json.load(open(CAP_CALIB, encoding="utf-8"))
+                except Exception:
+                    prev = {}
+            k_bj = prev.get("k_bj")
+            r50 = prev.get("r50_mv", 0.34)
+            if not k_bj:
+                return None
+            mv_bj = k_bj * lvbj / 1e8
         calib = {"date": today,
                  "k_all": mv_all * 1e8 / lv985,
-                 "k_bj": mv_bj * 1e8 / lvbj,
-                 "r50_mv": (mv_bj50 / mv_bj) if mv_bj else 0.34}
+                 "k_bj": k_bj,
+                 "r50_mv": r50}
         _json.dump(calib, open(CAP_CALIB, "w", encoding="utf-8"))
         print(f"  [INFO] 市值标定：全市场 {mv_all/1e4:.1f} 万亿，北交所 {mv_bj:.0f} 亿，"
               f"北证50 占北交所市值 {calib['r50_mv']*100:.1f}%")
