@@ -213,8 +213,10 @@ def _limit_threshold(code, name):
 
 def _stats(codes, spot):
     if codes is None:
-        return {"n_stocks": None, "limit_up": None, "limit_down": None, "chg_stock": None}
+        return {"n_stocks": None, "limit_up": None, "limit_down": None, "chg_stock": None,
+                "n_up": None, "n_down": None, "n_flat": None}
     up = down = 0
+    n_up = n_down = n_flat = 0
     wsum = chg_wsum = chg_sum = 0.0
     n_valid = 0
     for c in codes:
@@ -225,6 +227,12 @@ def _stats(codes, spot):
         if chg is None or (isinstance(chg, float) and math.isnan(chg)):
             continue
         n_valid += 1
+        if chg > 0:
+            n_up += 1
+        elif chg < 0:
+            n_down += 1
+        else:
+            n_flat += 1
         lim = _limit_threshold(c, name)
         if chg >= lim - 0.15:
             up += 1
@@ -235,10 +243,12 @@ def _stats(codes, spot):
             wsum += mv
             chg_wsum += chg * mv
     if not n_valid:
-        return {"n_stocks": len(codes), "limit_up": None, "limit_down": None, "chg_stock": None}
+        return {"n_stocks": len(codes), "limit_up": None, "limit_down": None, "chg_stock": None,
+                "n_up": None, "n_down": None, "n_flat": None}
     chg_stock = chg_wsum / wsum if wsum else chg_sum / n_valid
     return {"n_stocks": len(codes), "limit_up": up, "limit_down": down,
-            "chg_stock": round(chg_stock, 2)}
+            "chg_stock": round(chg_stock, 2),
+            "n_up": n_up, "n_down": n_down, "n_flat": n_flat}
 
 
 def _trade_date():
