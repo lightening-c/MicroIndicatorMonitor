@@ -109,6 +109,14 @@ def build():
     with open(ANALYSIS_FILE, "r", encoding="utf-8") as f:
         data = json.load(f)
 
+    flow_file = os.path.join(DATA_DIR, "etf_flow_panels.json")
+    if os.path.exists(flow_file):
+        try:
+            with open(flow_file, "r", encoding="utf-8") as f:
+                data["etf_flow"] = json.load(f)
+        except Exception as e:
+            print(f"[WARN] 读取 etf_flow_panels.json 失败: {e}")
+
     _enrich_sw_tree(data)
     _enrich_sw_etf(data)
 

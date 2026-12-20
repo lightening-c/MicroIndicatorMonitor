@@ -288,6 +288,16 @@ body::after {
 .status-dot.offline{background:var(--red)}
 .status-dot.checking{background:var(--gray)}
 @media (max-width:768px){.header{flex-direction:row;gap:8px;padding:10px 12px}.header-brand-copy small{display:none}.header .clock{display:none}.header .actions .btn{padding:4px 8px;font-size:10px}}
+/* ETF 资金雷达面板 */
+.ef-grid{display:grid;grid-template-columns:1.05fr 1fr 1fr;gap:12px}
+.ef-two{display:grid;grid-template-columns:1.15fr 1fr;gap:12px;margin-top:12px}
+@media(max-width:1100px){.ef-grid,.ef-two{grid-template-columns:1fr}}
+.ef-table{width:100%;border-collapse:collapse;font-size:12px}
+.ef-table th,.ef-table td{padding:5px 8px;border-bottom:1px solid var(--line-faint);text-align:right;white-space:nowrap}
+.ef-table th:first-child,.ef-table td:first-child{text-align:left}
+.ef-table th{color:var(--dim);font-weight:500}
+.ef-table tr.ef-burst{background:rgba(255,51,102,.07)}
+.ef-burst-tag{display:inline-block;padding:0 6px;border-radius:8px;background:rgba(255,51,102,.16);color:var(--up);font-size:11px;margin-left:6px}
 </style>
 </head>
 <body>
@@ -2622,8 +2632,10 @@ function renderNfgj(){
 
   if(nfgjRange==='1d'){
     html+='<div id="rtWrap" style="height:calc(100vh - var(--topbar-h,132px) - 20px);min-height:380px;display:flex;flex-direction:column;overflow-y:auto">'
-        +'<div id="rtSnapshot" class="chart-panel full" style="flex:1;min-height:0;display:flex;flex-direction:column;padding:16px 18px;overflow:hidden">正在加载实时快照…</div></div>';
+        +'<div id="rtSnapshot" class="chart-panel full" style="flex:1;min-height:0;display:flex;flex-direction:column;padding:16px 18px;overflow:hidden">正在加载实时快照…</div></div>'
+        +'<div id="etfFlowExtra" style="margin-top:10px"></div>';
     document.getElementById('tabContent').innerHTML=html;
+    renderEtfFlowPanels();
     loadRealtime();
     if(window._rtTimer) clearInterval(window._rtTimer);
     window._rtTimer=setInterval(loadRealtime,60000);
@@ -2734,7 +2746,183 @@ function renderNfgj(){
     html+='</div></div>';
   }
 
+  html+='<div id="etfFlowExtra" style="margin-top:10px"></div>';
   document.getElementById('tabContent').innerHTML=html;
+  renderEtfFlowPanels();
+}
+
+function efFmt(v,d){ if(v==null||isNaN(v)) return '--'; return Number(v).toFixed(d==null?2:d); }
+function efSign(v,d){ if(v==null||isNaN(v)) return '--'; const n=Number(v); return (n>0?'+':'')+n.toFixed(d==null?2:d); }
+
+function renderEtfFlowPanels(){
+  const box=document.getElementById('etfFlowExtra'); if(!box) return;
+  const F=DATA&&DATA.etf_flow;
+  if(!F||!F.pool){
+    box.innerHTML='<div class="chart-panel full" style="margin-top:12px;padding:14px 16px;color:var(--dim)">暂无宽基 ETF 资金雷达数据（需同步更新生成）</div>';
+    return;
+  }
+  const P=F.pool||{}, E=F.etfs||[], BE=F.burst_etfs||[];
+  const fdate=s=>s?(String(s).length===8?s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6,8):s):'--';
+  const dateTxt=fdate(F.asof);
+  const score=P.score!=null?P.score:0;
+  const inflow=P.inflow_yi!=null?P.inflow_yi:0;
+  const netSum=F.net?F.net.sum_yi:null;
+  const netDate=fdate(F.net&&F.net.asof);
+  const diff=(P.total_yi!=null&&P.ma20_yi!=null)?(P.total_yi-P.ma20_yi):null;
+  const colors=['#e5484d','#f59e0b','#3b82f6','#22c55e','#a855f7','#14b8a6'];
+  let leg='';
+  BE.slice(0,4).forEach((x,i)=>{
+    const pc=inflow?x.amount_yi/inflow*100:0;
+    leg+='<div style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:2px;background:'+colors[i%colors.length]+';display:inline-block;flex:0 0 8px"></i><span style="flex:1;overflow:hidden;text-overflow:ellipsis">'+x.name+'</span><b>'+efFmt(x.amount_yi,1)+'亿</b><span style="color:var(--dim);width:42px;text-align:right">'+pc.toFixed(1)+'%</span></div>';
+  });
+  const rest=BE.slice(4), restAmt=rest.reduce((a,x)=>a+(x.amount_yi||0),0);
+  if(restAmt>0) leg+='<div style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:2px;background:'+colors[4]+';display:inline-block;flex:0 0 8px"></i><span style="flex:1">其余 '+rest.length+' 只</span><b>'+efFmt(restAmt,1)+'亿</b><span style="color:var(--dim);width:42px;text-align:right">'+(inflow?(restAmt/inflow*100).toFixed(1):'0.0')+'%</span></div>';
+  let rows='';
+  E.forEach(e=>{
+    const br=e.burst_count>0;
+    const pulses=(e.pulses||[]).map(p=>p.start+'-'+p.end);
+    const pTxt=pulses.length?(pulses.slice(0,3).join(' ')+(pulses.length>3?' 等'+pulses.length+'次':'')):'—';
+    rows+='<tr class="'+(br?'ef-burst':'')+'"><td>'+e.name+(br?'<span class="ef-burst-tag">爆量</span>':'')+'</td><td style="color:var(--dim)">'+e.group+'</td>'
+      +'<td>'+efFmt(e.amount_yi,1)+'</td>'
+      +'<td>'+(br?efFmt(e.burst_amt_yi,1):'—')+'</td>'
+      +'<td>'+efFmt(e.vr,2)+'</td>'
+      +'<td style="color:'+(e.ma20_ratio>=1?'var(--up)':e.ma20_ratio!=null?'var(--down)':'var(--dim)')+'">'+efFmt(e.ma20_ratio,2)+(e.ma20_ratio!=null?'×':'')+'</td>'
+      +'<td>'+(br?e.burst_count:'—')+'</td>'
+      +'<td>'+(br?(e.max_ir>=99?'99+':efFmt(e.max_ir,1)):'—')+'</td>'
+      +'<td>'+(br?efFmt(e.max_single_yi,2):'—')+'</td>'
+      +'<td style="text-align:left;font-size:11px;color:var(--dim)">'+pTxt+'</td>'
+      +'<td style="color:'+(e.net_yi>0?'var(--up)':e.net_yi<0?'var(--down)':'var(--dim)')+'">'+efSign(e.net_yi,2)+'</td></tr>';
+  });
+  box.innerHTML =
+   '<div class="chart-panel full" style="margin-top:12px;padding:12px 14px">'
+  +'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">'
+  +'<span class="chart-title" style="margin:0;font-size:14px">宽基 ETF 资金实时雷达 · 25 只核心宽基（9 大分组）</span>'
+  +'<span style="font-size:12px;color:var(--dim)">数据日 '+dateTxt+' · 1 分钟样本 '+F.sample_days+' 日</span></div>'
+  +'<div class="ef-grid">'
+  +'<div class="chart-panel" style="padding:10px 12px;display:flex;flex-direction:column;gap:4px;margin:0">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center"><span class="chart-title" style="margin:0;font-size:13px">动向雷达（0–100）</span><span style="font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:10px;padding:1px 8px">已收盘</span></div>'
+    +'<div id="chart_etf_radar" style="height:185px"></div>'
+    +'<div style="font-size:11px;color:var(--dim);line-height:1.7">峰值 <b style="color:var(--text)">'+efFmt(P.peak_yi,1)+' 亿/分</b>（'+(P.peak_time||'--')+'）· 爆量 <b style="color:var(--text)">'+(P.burst_count||0)+'</b> 只 · 最大瞬时 <b style="color:var(--text)">'+((P.max_mult>=99.9)?'99.9+':efFmt(P.max_mult,1))+'×</b><br>五档：0–24 今天没上班｜25–49 喝茶摸鱼｜50–74 下场扫货｜75–89 重仓猛干｜90–100 梭哈</div>'
+  +'</div>'
+  +'<div class="chart-panel" style="padding:10px 12px;display:flex;flex-direction:column;gap:4px;margin:0">'
+    +'<div class="chart-title" style="margin:0;font-size:13px">今日流入（爆量时段成交额）</div>'
+    +'<div style="display:flex;align-items:baseline;gap:6px"><span style="font-family:Orbitron,monospace;font-size:28px;font-weight:700;color:'+(inflow>0?'var(--up)':'var(--text)')+'">'+efFmt(inflow,2)+'</span><span style="font-size:12px;color:var(--dim)">亿元</span><span style="margin-left:auto;font-size:12px;color:var(--dim)">'+(P.burst_count||0)+' 只 ETF 爆量</span></div>'
+    +'<div style="display:flex;align-items:center;gap:8px;min-height:150px">'
+      +(BE.length?'<div id="chart_etf_inflow" style="width:48%;height:160px"></div><div style="flex:1;font-size:11px;line-height:1.9">'+leg+'</div>':'<div style="font-size:13px;color:var(--dim);padding:16px">今日无 ETF 触发爆量</div>')
+    +'</div>'
+    +'<div style="font-size:11px;color:var(--dim)">今日流入 = 爆量时段成交额合计；雷达主锚也用该口径</div>'
+  +'</div>'
+  +'<div class="chart-panel" style="padding:10px 12px;display:flex;flex-direction:column;gap:4px;margin:0">'
+    +'<div class="chart-title" style="margin:0;font-size:13px">盘后净申购估算（按 9 大分组）</div>'
+    +'<div style="display:flex;align-items:baseline;gap:6px"><span style="font-family:Orbitron,monospace;font-size:28px;font-weight:700;color:'+((netSum||0)>=0?'var(--up)':'var(--down)')+'">'+efSign(netSum,2)+'</span><span style="font-size:12px;color:var(--dim)">亿元 · 25 只合计</span></div>'
+    +'<div id="chart_etf_net" style="height:160px"></div>'
+    +'<div style="font-size:11px;color:var(--dim)">（今日份额−昨日份额）× 收盘价近似净值 · 份额截至 '+netDate+' · 已剔除拆分</div>'
+  +'</div>'
+  +'</div>'
+  +'</div>'
+  +'<div class="ef-two">'
+    +'<div class="chart-panel" style="margin:0;padding:10px 12px">'
+      +'<div class="chart-title" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:2px;font-size:13px"><span>核心宽基 ETF 1 分钟成交额与上证综指（'+dateTxt+'）</span><span style="font-weight:400;font-size:11px;color:var(--dim)">总成交 '+efFmt(P.total_yi,2)+' 亿 · 量比 '+efFmt(P.vr,2)+'× · 单分峰值 '+efFmt(P.peak_yi,2)+' 亿/分（'+(P.peak_time||'--')+'）</span></div>'
+      +'<div id="chart_etf_minute" style="height:300px"></div>'
+    +'</div>'
+    +'<div class="chart-panel" style="margin:0;padding:10px 12px">'
+      +'<div class="chart-title" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:2px;font-size:13px"><span>核心宽基 ETF 当日累计成交额 vs 20 日均值</span><span style="font-weight:400;font-size:11px;color:var(--dim)">较20日均 '+efSign(diff,1)+' 亿（'+efFmt(P.ma20_ratio,2)+'×）</span></div>'
+      +'<div id="chart_etf_cum" style="height:300px"></div>'
+    +'</div>'
+  +'</div>'
+  +'<div class="chart-panel full" style="margin-top:12px;padding:10px 12px">'
+    +'<div class="chart-title" style="margin-bottom:6px;font-size:13px">25 只核心宽基明细（爆量 / 量比 / 20 日量能比 / 净申购）</div>'
+    +'<div style="overflow-x:auto"><table class="ef-table"><thead><tr>'
+      +'<th>ETF</th><th>分组</th><th>全天成交(亿)</th><th>爆量时段(亿)</th><th>量比</th><th>20日量能比</th><th>爆量次数</th><th>最大倍数</th><th>最大单分(亿)</th><th style="text-align:left">爆量时段</th><th>净申购(亿)</th>'
+    +'</tr></thead><tbody>'+rows+'</tbody></table></div>'
+    +'<div style="font-size:11px;color:var(--dim);line-height:1.8;margin-top:8px">算法：1 分钟主检（剔除 09:30–09:35；IR≥7.5 且≥0.25 亿，或 IR≥14 且≥0.12 亿；间隔≤2 分钟合并，累计≥3 亿且≥2 分钟记大脉冲）；雷达 = 6 底分 + min(64, log10(1+amt/10)/log10(71)×64) + min(30, 只数×14+倍数×9+单分峰值×7) × min(1, amt/(amt+30))，amt=今日流入（亿元）。20 日均值取近 20 个完整交易日 5 分钟累计。数据源：腾讯 1 分钟、新浪 5 分钟、交易所份额。</div>'
+  +'</div>';
+}
+
+function initEtfFlowCharts(){
+  const F=DATA&&DATA.etf_flow; if(!F) return;
+  const mk=id=>{ const el=document.getElementById(id); if(!el) return null; let c=echarts.getInstanceByDom(el); if(c) c.dispose(); return echarts.init(el); };
+  const P=F.pool||{};
+  const axisLabelColor=CS('--c-axis'), gridColor=CS('--c-grid');
+  const tip={backgroundColor:CS('--c-tip-bg'),borderColor:CS('--c-tip-border'),textStyle:{color:CS('--c-text-chart'),fontSize:11},confine:true};
+  const cR=mk('chart_etf_radar');
+  if(cR){
+    cR.setOption({
+      series:[{type:'gauge', min:0, max:100, startAngle:210, endAngle:-30, splitNumber:5, radius:'92%', center:['50%','60%'],
+        axisLine:{lineStyle:{width:10,color:[[0.25,CS('--gray')],[0.5,'#3b82f6'],[0.75,'#22d3ee'],[0.9,'#f59e0b'],[1,'#ef4444']]}},
+        pointer:{width:4,length:'58%',itemStyle:{color:CS('--text')}},
+        axisTick:{show:false},splitLine:{length:7,lineStyle:{color:CS('--text'),width:1}},axisLabel:{distance:8,color:axisLabelColor,fontSize:9},
+        detail:{valueAnimation:true,fontSize:26,fontFamily:'Orbitron,monospace',color:CS('--text'),offsetCenter:[0,'26%'],formatter:'{value}'},
+        title:{offsetCenter:[0,'56%'],fontSize:13,color:CS('--text')},
+        data:[{value:P.score||0,name:P.tier||''}]
+      }]
+    });
+  }
+  const cI=mk('chart_etf_inflow');
+  if(cI){
+    const BE=F.burst_etfs||[];
+    const top=BE.slice(0,4), rest=BE.slice(4), restAmt=rest.reduce((a,x)=>a+(x.amount_yi||0),0);
+    const data=top.map(x=>({name:x.name,value:x.amount_yi}));
+    if(restAmt>0) data.push({name:'其余'+rest.length+'只',value:Math.round(restAmt*100)/100});
+    cI.setOption({
+      tooltip:Object.assign({},tip,{trigger:'item',formatter:p=>p.name+'<br>'+efFmt(p.value,2)+' 亿（'+p.percent+'%）'}),
+      color:['#e5484d','#f59e0b','#3b82f6','#22c55e','#a855f7','#14b8a6'],
+      series:[{type:'pie',radius:['56%','84%'],center:['50%','50%'],label:{show:false},labelLine:{show:false},
+        itemStyle:{borderColor:CS('--bg'),borderWidth:1},data:data}]
+    });
+  }
+  const cN=mk('chart_etf_net');
+  if(cN){
+    const gm={};
+    (F.etfs||[]).forEach(e=>{ if(e.net_yi!=null) gm[e.group]=(gm[e.group]||0)+e.net_yi; });
+    const arr=Object.entries(gm).sort((a,b)=>a[1]-b[1]);
+    cN.setOption({
+      tooltip:Object.assign({},tip,{trigger:'axis',axisPointer:{type:'shadow'},formatter:p=>p[0].name+'：'+efSign(p[0].value,2)+' 亿'}),
+      grid:{left:68,right:44,top:6,bottom:6},
+      xAxis:{type:'value',splitLine:{lineStyle:{color:gridColor}},axisLabel:{color:axisLabelColor,fontSize:9}},
+      yAxis:{type:'category',data:arr.map(x=>x[0]),axisLabel:{color:CS('--c-text-chart'),fontSize:10},axisLine:{lineStyle:{color:CS('--c-axis-line')}},axisTick:{show:false}},
+      series:[{type:'bar',barMaxWidth:11,data:arr.map(x=>({value:Math.round(x[1]*100)/100,itemStyle:{color:x[1]>=0?CS('--up'):CS('--down'),borderRadius:[0,3,3,0]}})),
+        label:{show:true,position:'right',fontSize:9,color:CS('--c-text-chart'),formatter:p=>efSign(p.value,1)}}]
+    });
+  }
+  const cM=mk('chart_etf_minute');
+  if(cM){
+    const pm=F.pool_minute||[], ix=F.index_minute||[];
+    const times=pm.map(x=>x.time);
+    const im={}; ix.forEach(x=>{im[x.time]=x.level;});
+    const levels=times.map(t=>im[t]!=null?im[t]:null);
+    cM.setOption({
+      tooltip:Object.assign({},tip,{trigger:'axis',axisPointer:{type:'cross'}}),
+      legend:{top:0,left:'center',textStyle:{color:CS('--c-text-chart'),fontSize:10},data:['ETF成交额（红=爆量）','上证综指']},
+      grid:{left:52,right:56,top:28,bottom:24},
+      xAxis:{type:'category',data:times,axisLabel:{color:axisLabelColor,fontSize:9,interval:29},axisLine:{lineStyle:{color:CS('--c-axis-line')}}},
+      yAxis:[
+        {type:'value',name:'亿元',nameTextStyle:{color:axisLabelColor,fontSize:10},axisLabel:{color:axisLabelColor,fontSize:9},splitLine:{lineStyle:{color:gridColor}}},
+        {type:'value',name:'上证',nameTextStyle:{color:'#fbbf24',fontSize:10},axisLabel:{color:'#fbbf24',fontSize:9},splitLine:{show:false},scale:true}
+      ],
+      series:[
+        {name:'ETF成交额（红=爆量）',type:'bar',barMaxWidth:4,data:pm.map(x=>({value:x.amount_yi,itemStyle:{color:x.burst?CS('--up'):'#3b82f6'}}))},
+        {name:'上证综指',type:'line',yAxisIndex:1,data:levels,smooth:true,showSymbol:false,lineStyle:{width:1.4,color:'#fbbf24'},itemStyle:{color:'#fbbf24'}}
+      ]
+    });
+  }
+  const cC=mk('chart_etf_cum');
+  if(cC){
+    const ct=F.cum_today||[], ca=F.cum_avg20||[];
+    const times=ct.map(x=>x.time);
+    const am={}; ca.forEach(x=>{am[x.time]=x.amount_yi;});
+    cC.setOption({
+      tooltip:Object.assign({},tip,{trigger:'axis',formatter:ps=>ps.map(p=>p.marker+p.seriesName+'：'+(p.value==null?'--':Number(p.value).toFixed(1)+' 亿')).join('<br>')}),
+      legend:{top:0,left:'center',textStyle:{color:CS('--c-text-chart'),fontSize:10},data:['当日累计','近20日均值']},
+      grid:{left:52,right:20,top:28,bottom:24},
+      xAxis:{type:'category',data:times,axisLabel:{color:axisLabelColor,fontSize:9,interval:11},axisLine:{lineStyle:{color:CS('--c-axis-line')}}},
+      yAxis:{type:'value',name:'亿元',nameTextStyle:{color:axisLabelColor,fontSize:10},axisLabel:{color:axisLabelColor,fontSize:9},splitLine:{lineStyle:{color:gridColor}}},
+      series:[
+        {name:'当日累计',type:'line',data:ct.map(x=>x.amount_yi),showSymbol:false,lineStyle:{width:2,color:'#3b82f6'},itemStyle:{color:'#3b82f6'},areaStyle:{color:'rgba(59,130,246,0.12)'}},
+        {name:'近20日均值',type:'line',data:times.map(t=>am[t]!=null?am[t]:null),showSymbol:false,lineStyle:{width:1.5,type:'dashed',color:'#fbbf24'},itemStyle:{color:'#fbbf24'}}
+      ]
+    });
+  }
 }
 
 function closeNfgjReview(){
@@ -3007,6 +3195,7 @@ if(window.ResizeObserver){
 }
 
 function initNfgjCharts(){
+  initEtfFlowCharts();
   if(!document.getElementById('chart_nfgj_main')) return;  // 「当日」为实时快照视图，无图表
   sizeNfgjWrap();
   void document.body.offsetHeight;   // 强制回流，按最终高度判定紧凑样式
