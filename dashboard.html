@@ -297,6 +297,8 @@ body::after {
 .ef-table th:first-child,.ef-table td:first-child{text-align:left}
 .ef-table th{color:var(--dim);font-weight:500}
 .ef-table tr.ef-burst{background:rgba(255,51,102,.07)}
+.ef-table tbody tr{cursor:pointer;transition:background .12s}
+.ef-table tbody tr:hover{background:rgba(0,212,255,.08)}
 .ef-burst-tag{display:inline-block;padding:0 6px;border-radius:8px;background:rgba(255,51,102,.16);color:var(--up);font-size:11px;margin-left:6px}
 </style>
 </head>
@@ -2822,7 +2824,7 @@ function renderEtfFlowPanels(){
     const br=e.burst_count>0;
     const pulses=(e.pulses||[]).map(p=>p.start+'-'+p.end);
     const pTxt=pulses.length?(pulses.slice(0,3).join(' ')+(pulses.length>3?' 等'+pulses.length+'次':'')):'—';
-    rows+='<tr class="'+(br?'ef-burst':'')+'"><td>'+e.name+(br?'<span class="ef-burst-tag">爆量'+(e.burst_src==='5m'?'·5m':'')+'</span>':'')+'</td><td style="color:var(--dim)">'+e.group+'</td>'
+    rows+='<tr class="'+(br?'ef-burst':'')+'" onclick="showEtfMinute(\''+e.code+'\')" title="点击查看分时图"><td>'+e.name+(br?'<span class="ef-burst-tag">爆量'+(e.burst_src==='5m'?'·5m':'')+'</span>':'')+'</td><td style="color:var(--dim)">'+e.group+'</td>'
       +'<td>'+efFmt(e.amount_yi,1)+'</td>'
       +'<td>'+(br?efFmt(e.burst_amt_yi,1):'—')+'</td>'
       +'<td>'+efFmt(e.vr,2)+'</td>'
@@ -2899,6 +2901,65 @@ function renderEtfFlowPanels(){
 function closeEtfFlowModal(){
   const m=document.getElementById('etfFlowModal');
   if(m) m.style.display='none';
+  if(window._etfMinuteChart){ try{ window._etfMinuteChart.dispose(); }catch(e){} window._etfMinuteChart=null; }
+}
+
+function showEtfMinute(code){
+  const F=DATA&&DATA.etf_flow, M=DATA&&DATA.etf_minute;
+  if(!F||!M||!M.etfs||!M.etfs[code]){ toast('该 ETF 暂无分时数据，请先同步更新','err'); return; }
+  const e=(F.etfs||[]).find(x=>x.code===code)||{name:code,group:''};
+  const md=M.etfs[code], times=M.times||[];
+  const pulses=e.pulses||[];
+  const inBurst=t=>pulses.some(p=>t>=p.start&&t<=p.end);
+  const fdate=s=>s?(String(s).length===8?s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6,8):s):'--';
+  const br=e.burst_count>0;
+  const pulsesTxt=pulses.map(p=>p.start+'-'+p.end+'（'+efFmt(p.amt_yi,2)+' 亿，'+efFmt(p.peak_ir,1)+'×）').join('；')||'今日无爆量';
+  const stat=(k,v,c)=>'<div style="display:flex;flex-direction:column;gap:2px;min-width:86px"><span style="font-size:11px;color:var(--dim)">'+k+'</span><span style="font-size:15px;font-weight:700;font-family:Orbitron,monospace;color:'+(c||'var(--text)')+'">'+v+'</span></div>';
+  const body='<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-bottom:8px">'
+    +stat('数据日',fdate(M.date))
+    +stat('全天成交',efFmt(e.amount_yi,2)+' 亿')
+    +stat('爆量时段',br?efFmt(e.burst_amt_yi,2)+' 亿':'—',br?'var(--up)':'var(--dim)')
+    +stat('量比',efFmt(e.vr,2)+'×')
+    +stat('爆量次数',br?e.burst_count:'—')
+    +stat('净申购',efSign(e.net_yi,2)+' 亿',e.net_yi>0?'var(--up)':e.net_yi<0?'var(--down)':'var(--dim)')
+    +'</div>'
+    +'<div style="font-size:12px;color:var(--dim);margin-bottom:8px">'+e.group+' · '+e.name+' '+code+' · 爆量时段：'+pulsesTxt+'</div>'
+    +'<div id="chart_etf_single" style="height:420px;width:100%"></div>'
+    +'<div style="font-size:11px;color:var(--dim);line-height:1.7;margin-top:8px">1 分钟成交额（柱，红色为爆量时段）与成交价（线，前复权/实时价口径）。爆量判定与上方雷达一致：1 分钟主检，未触发时 5 分钟兜底。</div>';
+  _openEtfFlowModal('ETF 分时 · '+e.name+'（'+code+'）', body);
+  setTimeout(()=>{
+    const el=document.getElementById('chart_etf_single'); if(!el) return;
+    let c=echarts.getInstanceByDom(el); if(c) c.dispose(); c=echarts.init(el);
+    window._etfMinuteChart=c;
+    const axisLabelColor=CS('--c-axis'), gridColor=CS('--c-grid');
+    const tip={backgroundColor:CS('--c-tip-bg'),borderColor:CS('--c-tip-border'),textStyle:{color:CS('--c-text-chart'),fontSize:11},confine:true};
+    const prices=md.p||[], amts=md.a||[];
+    c.setOption({
+      tooltip:Object.assign({},tip,{trigger:'axis',axisPointer:{type:'cross'},formatter:ps=>{
+        if(!ps||!ps.length) return '';
+        const i=ps[0].dataIndex; const parts=[times[i]];
+        parts.push('成交价：'+(prices[i]!=null?prices[i].toFixed(3):'--'));
+        parts.push('1分钟成交额：'+(amts[i]!=null?efFmt(amts[i],3)+' 亿':'--'));
+        if(inBurst(times[i])) parts.push('<span style="color:#ff6b81">爆量时段</span>');
+        return parts.join('<br>');
+      }}),
+      legend:{top:0,left:'center',textStyle:{color:CS('--c-text-chart'),fontSize:10},data:['1分钟成交额','成交价']},
+      grid:{left:56,right:58,top:30,bottom:28},
+      xAxis:{type:'category',data:times,boundaryGap:false,axisLabel:{color:axisLabelColor,fontSize:9,interval:29},axisLine:{lineStyle:{color:CS('--c-axis-line')}}},
+      yAxis:[
+        {type:'value',name:'成交价',nameTextStyle:{color:'#fbbf24',fontSize:10},axisLabel:{color:'#fbbf24',fontSize:9},splitLine:{show:false},scale:true},
+        {type:'value',name:'成交额(亿)',nameTextStyle:{color:axisLabelColor,fontSize:10},axisLabel:{color:axisLabelColor,fontSize:9},splitLine:{lineStyle:{color:gridColor}}}
+      ],
+      series:[
+        {name:'1分钟成交额',type:'bar',yAxisIndex:1,barMaxWidth:4,data:amts.map((v,i)=>({value:v,itemStyle:{color:inBurst(times[i])?CS('--up'):'#3b82f6'}}))},
+        {name:'成交价',type:'line',yAxisIndex:0,data:prices,smooth:true,showSymbol:false,connectNulls:true,lineStyle:{width:1.6,color:'#fbbf24'},itemStyle:{color:'#fbbf24'}}
+      ]
+    });
+    if(!window._etfMinuteResize){
+      window._etfMinuteResize=()=>{ if(window._etfMinuteChart) window._etfMinuteChart.resize(); };
+      window.addEventListener('resize', window._etfMinuteResize);
+    }
+  },60);
 }
 
 function _openEtfFlowModal(title, bodyHtml){

@@ -2,7 +2,7 @@
 微观指标跟踪 — 页面数据注入器
 生成 trimmed JSON 和 JS 文件（不修改 HTML）
 """
-import os, json
+import os, json, csv
 
 from paths import DATA_DIR
 
@@ -13,10 +13,47 @@ JS_FILE = os.path.join(DATA_DIR, "analysis_data.js")
 
 # 首屏（市场总览）不需要的重数据，拆到 ?part=ext 懒加载
 EXT_KEYS = {
-    "ma60", "nfgj", "etf_flow", "broad_indices", "market_crowding",
+    "ma60", "nfgj", "etf_flow", "etf_minute", "broad_indices", "market_crowding",
     "weipan_cons", "star50_cons", "bj50_cons_stocks", "sw_tree",
     "etf_valuation", "industry_indices", "style_indices", "sentiment",
 }
+
+
+def _build_etf_minute(data):
+    """构建每只池内 ETF 最近数据日的 1 分钟分时序列（价、成交额）。"""
+    flow = data.get("etf_flow") or {}
+    asof = flow.get("asof")
+    codes = {e.get("code") for e in (flow.get("etfs") or [])}
+    if not asof or not codes:
+        return None
+    path = os.path.join(DATA_DIR, "etf_flow_1m.csv")
+    if not os.path.exists(path):
+        return None
+    per, times = {}, set()
+    with open(path, "r", encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            if r.get("date") != str(asof) or r.get("code") not in codes:
+                continue
+            t = r.get("time") or ""
+            if not (("09:30" <= t <= "11:30") or ("13:00" <= t <= "15:00")):
+                continue
+            try:
+                px = float(r.get("price"))
+                amt = float(r.get("amount")) / 1e8
+            except Exception:
+                continue
+            per.setdefault(r["code"], {})[t] = (round(px, 3), round(amt, 4))
+            times.add(t)
+    ts = sorted(times)
+    if not ts:
+        return None
+    etfs = {}
+    for code, mp in per.items():
+        etfs[code] = {
+            "p": [mp[t][0] if t in mp else None for t in ts],
+            "a": [mp[t][1] if t in mp else 0 for t in ts],
+        }
+    return {"date": str(asof), "times": ts, "etfs": etfs}
 
 _LIMIT_FIELDS = ("code", "name", "board", "industry", "chg", "price", "amount_yi", "turnover",
                  "mv_yi", "float_mv_yi", "float_pct", "list_date")
@@ -124,6 +161,14 @@ def build():
                 data["etf_flow"] = json.load(f)
         except Exception as e:
             print(f"[WARN] 读取 etf_flow_panels.json 失败: {e}")
+
+    try:
+        _em = _build_etf_minute(data)
+        if _em:
+            data["etf_minute"] = _em
+            print(f"[OK] ETF 分时数据: {len(_em['etfs'])} 只 × {len(_em['times'])} 分钟")
+    except Exception as e:
+        print(f"[WARN] 构建 etf_minute 失败: {e}")
 
     # 公网 nginx 只放行 analysis_trimmed.json：把前端原先单独 fetch 的静态 JSON 一并打包
     for fname, key in (
