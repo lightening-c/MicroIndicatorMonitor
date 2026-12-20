@@ -1883,7 +1883,7 @@ function _swSort(items){ return [...items].sort((a,b)=>{
   const vx=(x==null?-999:x), vy=(y==null?-999:y);
   return swSortDir==='desc' ? vy-vx : vx-vy;
 }); }
-function _swRow(it,on,fn,childLabel){
+function _swRow(it,on,fn,childLabel,rank){
   const ch=_swChg(it), cls=ch>0?'up':ch<0?'down':'flat';
   const n=it.n_stocks!=null?it.n_stocks:'--';
   const lu=it.limit_up!=null?it.limit_up:'--';
@@ -1893,7 +1893,8 @@ function _swRow(it,on,fn,childLabel){
   const childBtn=(it.n_children&&childLabel&&fn)
     ? `<button class="sw-chip" title="查看本类上市公司" onclick="event.stopPropagation();showSwCons('${it.code}')">${it.n_children} ${childLabel} · ${n} 家</button>`
     : `<button class="sw-chip" title="查看本类上市公司" onclick="event.stopPropagation();showSwCons('${it.code}')">${n} 家</button>`;
-  return `<div class="sw-item${on?' on':''}"${attrs}><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.name}</span><span class="${cls}" style="font-family:Orbitron;font-size:14px">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div><div class="sw-btns">${childBtn}<button class="sw-chip up" title="查看涨停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','up')">涨停 ${lu}</button><button class="sw-chip down" title="查看跌停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','down')">跌停 ${ld}</button><button class="sw-chip" title="上涨/下跌家数" onclick="event.stopPropagation();showSwCons('${it.code}')">涨 ${it.n_up!=null?it.n_up:'--'}/跌 ${it.n_down!=null?it.n_down:'--'}</button><button class="sw-chip etf" title="查看该行业 ETF" onclick="event.stopPropagation();showSwEtf('${it.code}')">ETF（${etfN}只）</button></div></div></div>`;
+  const rankTxt=rank!=null?`<span style="display:inline-block;min-width:20px;color:${rank<=3?'var(--accent)':'var(--dim)'};font-size:11px;font-family:Orbitron,monospace;margin-right:2px">${rank}</span>`:'';
+  return `<div class="sw-item${on?' on':''}"${attrs}><div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:6px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${rankTxt}${it.name}</span><span class="${cls}" style="font-family:Orbitron;font-size:14px">${ch!=null?(ch>0?'+':'')+ch.toFixed(2)+'%':'--'}</span></div><div class="sw-btns">${childBtn}<button class="sw-chip up" title="查看涨停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','up')">涨停 ${lu}</button><button class="sw-chip down" title="查看跌停明细" onclick="event.stopPropagation();showSwLimit('${it.code}','down')">跌停 ${ld}</button><button class="sw-chip" title="上涨/下跌家数" onclick="event.stopPropagation();showSwCons('${it.code}')">涨 ${it.n_up!=null?it.n_up:'--'}/跌 ${it.n_down!=null?it.n_down:'--'}</button><button class="sw-chip etf" title="查看该行业 ETF" onclick="event.stopPropagation();showSwEtf('${it.code}')">ETF（${etfN}只）</button></div></div></div>`;
 }
 function renderSwCols(){
   const t=DATA.sw_tree; if(!t) return;
@@ -1901,12 +1902,12 @@ function renderSwCols(){
   if(!l1) return;
   if(!swSel.l1 && t.l1.length) swSel.l1=_swSort(t.l1)[0].code;
   const selL1=t.l1.find(x=>x.code===swSel.l1)||_swSort(t.l1)[0];
-  l1.innerHTML=_swSort(t.l1).map(x=>_swRow(x,x.code===swSel.l1,'pickSwL1','二级')).join('');
+  l1.innerHTML=_swSort(t.l1).map((x,i)=>_swRow(x,x.code===swSel.l1,'pickSwL1','二级',i+1)).join('');
   const l2s=_swSort(t.l2.filter(x=>x.parent===selL1.name));
-  l2.innerHTML=l2s.length?l2s.map(x=>_swRow(x,x.code===swSel.l2,'pickSwL2','三级')).join(''):'<div style="color:var(--dim);padding:8px">暂无二级数据</div>';
+  l2.innerHTML=l2s.length?l2s.map((x,i)=>_swRow(x,x.code===swSel.l2,'pickSwL2','三级',i+1)).join(''):'<div style="color:var(--dim);padding:8px">暂无二级数据</div>';
   const selL2=t.l2.find(x=>x.code===swSel.l2&&x.parent===selL1.name);
   const l3s=selL2?_swSort(t.l3.filter(x=>x.parent===selL2.name)):[];
-  l3.innerHTML=selL2?(l3s.length?l3s.map(x=>_swRow(x,false,'','')).join(''):'<div style="color:var(--dim);padding:8px">暂无三级数据</div>'):'<div style="color:var(--dim);padding:8px">请选择二级行业</div>';
+  l3.innerHTML=selL2?(l3s.length?l3s.map((x,i)=>_swRow(x,false,'','',i+1)).join(''):'<div style="color:var(--dim);padding:8px">暂无三级数据</div>'):'<div style="color:var(--dim);padding:8px">请选择二级行业</div>';
 }
 
 function showIndustryInsight(){
