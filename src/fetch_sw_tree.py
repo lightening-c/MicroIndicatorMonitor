@@ -15,6 +15,7 @@ import json
 import math
 import os
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
@@ -278,6 +279,17 @@ def main():
             done += 1
             if done % 80 == 0:
                 _log(f"  成分股进度 {done}/{len(nodes)}")
+    failed_codes = [c for c, v in cons.items() if v is None]
+    for attempt in range(3):
+        if not failed_codes:
+            break
+        _log(f"失败成分股 {len(failed_codes)} 个，串行补拉第 {attempt + 1} 轮")
+        for code in failed_codes:
+            _c, _codes = _constituents(code)
+            if _codes is not None:
+                cons[code] = _codes
+            time.sleep(0.25)
+        failed_codes = [c for c in failed_codes if cons.get(c) is None]
     failed = sum(1 for v in cons.values() if v is None)
     _log(f"成分股完成: 失败 {failed} 个")
 
