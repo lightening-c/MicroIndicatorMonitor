@@ -317,11 +317,19 @@ def _minute_range(start, end):
 
 def fetch_index_1m(sess, sym="sh000001"):
     """腾讯 day/query 取上证综指近 5 日 1 分钟数据（用于叠加走势线）。"""
-    try:
-        r = sess.get("https://web.ifzq.gtimg.cn/appstock/app/day/query",
-                     params={"code": sym}, headers=HDR_TX, timeout=15)
-        days = ((r.json() or {}).get("data") or {}).get(sym, {}).get("data") or []
-    except Exception:
+    days = []
+    for attempt in range(3):
+        try:
+            r = sess.get("https://web.ifzq.gtimg.cn/appstock/app/day/query",
+                         params={"code": sym}, headers=HDR_TX, timeout=15)
+            days = ((r.json() or {}).get("data") or {}).get(sym, {}).get("data") or []
+            if days:
+                break
+        except Exception:
+            pass
+        time.sleep(0.6 * (attempt + 1))
+    if not days:
+        print(f"  [WARN] 指数分钟数据获取失败: {sym}")
         return []
     rows = []
     for day in days:

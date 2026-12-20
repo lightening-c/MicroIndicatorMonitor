@@ -34,7 +34,7 @@ os.environ["NO_PROXY"] = "*"
 os.environ["no_proxy"] = "*"
 
 OUT = os.path.join(DATA_DIR, "sw_tree.json")
-WORKERS = 8
+WORKERS = 5
 
 _LG_BASE = "https://legulegu.com/stockdata/sw-industry-overview"
 
@@ -140,12 +140,15 @@ def _realtime(level):
 
 
 def _constituents(code):
-    try:
-        d = ak.index_component_sw(symbol=code)
-        codes = [str(x).split(".")[0].zfill(6) for x in d["证券代码"]]
-        return code, codes
-    except Exception:
-        return code, None
+    import time as _t
+    for attempt in range(4):
+        try:
+            d = ak.index_component_sw(symbol=code)
+            codes = [str(x).split(".")[0].zfill(6) for x in d["证券代码"]]
+            return code, codes
+        except Exception:
+            _t.sleep(0.3 * (attempt + 1))
+    return code, None
 
 
 def _spot():
