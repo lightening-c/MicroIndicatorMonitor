@@ -3102,41 +3102,30 @@ function showEtfFlowHelp(){
   const s15=F.pulses_15m_summary||{};
   const E=F.etfs||[];
   const NE=E.length, NG=new Set(E.map(e=>e.group)).size;
-  const gmap={};
-  E.forEach(e=>{(gmap[e.group]=gmap[e.group]||[]).push(e.name+' '+e.code.slice(0,6));});
-  const groups=Object.entries(gmap).map(([g,arr])=>[g,arr.join(' / ')]);
-  const sect=(h,b)=>'<div style="margin:12px 0"><div style="font-weight:700;font-size:14px;margin-bottom:6px;color:var(--accent)">'+h+'</div><div style="font-size:13px;line-height:1.9;color:var(--text)">'+b+'</div></div>';
+  const gc={}; E.forEach(e=>{gc[e.group]=(gc[e.group]||0)+1;});
+  const gTxt=Object.entries(gc).map(([g,n])=>g+' '+n).join(' · ');
+  const sect=(h,b)=>'<div style="margin:10px 0"><div style="font-weight:700;font-size:13px;margin-bottom:4px;color:var(--accent)">'+h+'</div><div style="font-size:12px;line-height:1.85;color:var(--text)">'+b+'</div></div>';
   let html='';
-  html+='<div style="font-size:12px;color:var(--dim);margin-bottom:4px">当前样本：1 分钟 '+(F.sample_days||0)+' 日 · 15 分钟 '+(s15.days||0)+' 个交易日 · 数据日 '+(F.asof||'--')+'</div>';
-  html+=sect('一、面板在算什么',
-    '跟踪 <b>全量宽基 ETF（'+NE+' 只 · '+NG+' 大分组）</b> 的盘中成交异动与盘后份额变化，输出：动向雷达 0–100 分、今日流入（爆量时段成交额）、分钟成交额与上证综指、当日累计成交额 vs 20 日均值、盘后净申购估算、全量明细与 15 分钟回溯。');
-  html+=sect('二、全量宽基 ETF 清单（'+NE+' 只 · '+NG+' 大分组，与上方「ETF 资金跟踪」同口径）',
-    '<ul style="margin:0;padding-left:20px;line-height:1.9">'+groups.map(g=>'<li><b>'+g[0]+'</b>：'+g[1]+'</li>').join('')+'</ul>');
-  html+=sect('三、数据来源与更新',
-    '· 1 分钟：腾讯 <code>day/query</code>（近 5 个交易日，累计成交额差分得到每分钟成交额）；<br>'
-    +'· 5 分钟：新浪 K 线 1023 根（约 21 个交易日，含 amount）；<br>'
-    +'· 15 分钟：新浪 K 线 1023 根（约 64 个交易日，含 amount）；<br>'
-    +'· 份额：交易所日终披露（sse/szse，T+1 晚间更新）；净值近似用日线收盘（nfgj_px 未覆盖的用 5 分钟收盘）；<br>'
-    +'· 更新：<code>src/fetch_etf_flow.py</code> 在每日 18:00 全量更新中运行（步骤「ETF分钟」），写入 <code>data/etf_flow_1m.csv / 5m.csv / 15m.csv / etf_flow_panels.json</code>；抓取带重试，缺失代码会在日志告警。');
-  html+=sect('四、三级异常爆量检测',
-    '<b>1 分钟主检（近 5–15 日）</b>：剔除 09:30–09:35，不跨午休；相对历史同槽中位数 IR ≥ 7.5 且 ≥ 0.25 亿（或 IR ≥ 14 且 ≥ 0.12 亿）；间隔 ≤ 2 分钟合并，累计 ≥ 3 亿且持续 ≥ 2 分钟记为大脉冲。<br>'
-    +'<b>5 分钟兜底（防快速扫单）</b>：仅当 1 分钟未触发时启用；当日相对当日中位数 ≥ 4.5× 且相对历史同槽中位数 ≥ 3× 且 ≥ 0.6 亿（或 ≥ 8× / ≥ 4× / ≥ 0.35 亿）；相邻 5 分钟合并，合计 ≥ 3 亿且峰值 ≥ 5× 记大脉冲。<br>'
-    +'<b>15 分钟回溯（近 64 个交易日）</b>：单根 ≥ 3 亿，相对当日 15 分钟中位数 ≥ 4×，且相对前置历史同槽中位数 ≥ 3×；自动标注阶段：早盘 ≤10:30｜午盘前 11:00–11:30｜尾盘 ≥14:30｜其余为盘中。仅作历史记录，不参与当日雷达评分。');
-  html+=sect('五、动向雷达评分（0–100）',
-    '· 无爆量日：clamp(round(vr × 14), 6, 20)，落在「今天没上班」；<br>'
-    +'· 有爆量日：6 底分 + min(64, log₁₀(1 + amt/10) / log₁₀(71) × 64) + min(30, 只数×14 + 倍数×9 + 单分峰值×7) × min(1, amt/(amt+30))；<br>'
-    +'  其中 amt = 今日流入（爆量时段成交额合计，亿元），只数 = 爆量 ETF 只数，倍数 = 最大瞬时 IR，单分峰值 = 全部 ETF 合计单分钟成交额峰值（亿元）。<br>'
-    +'· 五档：0–24 今天没上班｜25–49 喝茶摸鱼｜50–74 下场扫货｜75–89 重仓猛干｜90–100 梭哈。<br>'
-    +'· 当前：'+(P.score!=null?P.score:'--')+' 分 · '+(P.tier||'--')+'。');
-  html+=sect('六、20 日均线与截至盘后净申购',
-    '· 20 日均线：取近 20 个完整交易日 5 分钟序列（每日 48 槽）逐槽汇总全部 ETF 成交额，得到每日合计与 20 日均值；量比 = 今日合计 / 20 日均值（盘中按已开盘进度折算）；<br>'
-    +'· 截至盘后净申购 =（份额截至日当日份额 − 前一交易日份额）× 单位净值，为单日净申购（非累计）；净值以收盘价近似；若份额突增且价格反向变动接近拆分割算比例，则按拆分因子折算后再计算；份额 T+1 披露，展示日期以最新可得为准。');
-  html+=sect('七、口径与限制',
-    '· 今日流入 = 爆量时段成交额合计，<b>不是</b>官方净申购；净申购以盘后份额估算；两者口径不同、数值不相等属正常：爆量 + 净申购 = 强信号，爆量 + 净赎回 = 警惕背离，净申购无爆量 = 温和配置；<br>'
-    +'· 1 分钟历史从 5 个交易日开始逐日累积（当前样本 '+(F.sample_days||0)+' 日），累积到 15 日后历史同槽中位数更稳定；<br>'
-    +'· 5 分钟兜底只补 1 分钟未检出的 ETF，不叠加重复计数；15 分钟回溯的「历史同槽中位数」为前置交易日扩展中位数（至少 5 日历史）；<br>'
-    +'· 名单与上方「ETF 资金跟踪」一致：按 config.yaml 的 nfgj.indices 读取各指数全量 ETF（含增强策略 ETF、含证券 ETF）；不含上证指数 / 中证A500 等上方未列分组。');
-  html+='<div style="font-size:11px;color:var(--dim);line-height:1.8;margin-top:10px">代码位置：<code>src/fetch_etf_flow.py</code>（采集+计算）、<code>dashboard.html</code>（renderEtfFlowPanels / initEtfFlowCharts）。</div>';
+  html+='<div style="font-size:12px;color:var(--dim)">数据日 '+(F.asof||'--')+' · 样本：1 分钟 '+(F.sample_days||0)+' 日 / 15 分钟 '+(s15.days||0)+' 日</div>';
+  html+=sect('一、范围与数据',
+    '跟踪 <b>'+NE+' 只 · '+NG+' 大分组</b> 宽基 ETF（'+gTxt+'），与上方「ETF 资金跟踪」同口径。<br>'
+    +'数据源：1 分钟腾讯 <code>day/query</code>（近 5 日累积差分）；5 分钟 / 15 分钟新浪 K 线（约 21 / 64 日）；份额为交易所日终披露（T+1）。'
+    +'<code>src/fetch_etf_flow.py</code> 随每日 18:00 更新运行，输出 <code>data/etf_flow_*.csv</code> 与 <code>etf_flow_panels.json</code>。');
+  html+=sect('二、三级爆量检测',
+    '· <b>1 分钟主检</b>：剔除 09:30–09:35；相对历史同分钟中位数 IR ≥ 7.5 且 ≥ 0.25 亿（或 IR ≥ 14 且 ≥ 0.12 亿）；间隔 ≤ 2 分钟合并，累计 ≥ 3 亿且 ≥ 2 分钟记大脉冲。<br>'
+    +'· <b>5 分钟兜底</b>：仅 1 分钟未触发时启用；当日中位数 ≥ 4.5×、历史同槽 ≥ 3×、≥ 0.6 亿（或 ≥ 8× / ≥ 4× / ≥ 0.35 亿）；相邻合并后 ≥ 3 亿且峰值 ≥ 5× 记大脉冲。<br>'
+    +'· <b>15 分钟回溯</b>：单根 ≥ 3 亿，当日中位数 ≥ 4×，前置历史同槽 ≥ 3×；仅作历史记录，不参与当日评分。');
+  html+=sect('三、动向雷达（0–100）',
+    '· 无爆量：clamp(round(vr×14), 6, 20)。<br>'
+    +'· 有爆量：6 + min(64, log₁₀(1+amt/10)/log₁₀(71)×64) + min(30, 只数×14+倍数×9+单分峰值×7) × min(1, amt/(amt+30))，其中 amt = 今日流入（亿元）。<br>'
+    +'· 五档：0–24 今天没上班｜25–49 喝茶摸鱼｜50–74 下场扫货｜75–89 重仓猛干｜90–100 梭哈。当前 <b>'+(P.score!=null?P.score:'--')+' 分 · '+(P.tier||'--')+'</b>。');
+  html+=sect('四、20 日均线与截至盘后净申购',
+    '· 20 日均值：近 20 个完整交易日 5 分钟成交额逐槽汇总求均值；量能比 = 今日合计 / 20 日均值（盘中按进度折算）。<br>'
+    +'· 截至盘后净申购 =（份额截至日当日份额 − 前一交易日份额）× 收盘价（近似净值），单日、非累计；已做拆分折算，份额 T+1 披露。');
+  html+=sect('五、口径提醒',
+    '· 今日流入是爆量时段<b>成交额</b>（双边），不是净申购；实盘结合看：爆量 + 净申购 = 强信号，爆量 + 净赎回 = 警惕背离，净申购无爆量 = 温和配置。<br>'
+    +'· 1 分钟历史从 5 日起逐日累积，时间越长历史同槽中位数越稳定；5 分钟兜底不叠加重复计数。');
+  html+='<div style="font-size:11px;color:var(--dim);margin-top:8px">代码：<code>src/fetch_etf_flow.py</code> · <code>dashboard.html</code></div>';
   _openEtfFlowModal('宽基 ETF 资金雷达 · 构建说明', html);
 }
 
