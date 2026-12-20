@@ -338,8 +338,16 @@ def _net_subscription(shares, px, nav_alt=None):
     """
     nav_alt = nav_alt or {}
     result = {}
+    # 统一口径日：取 90% 以上成分都有份额的最新日期，避免沪深披露不同步造成日期混用
+    pool_codes = set(c for _g, _n, c in POOL)
+    cnt = {}
+    for (c, d) in shares.keys():
+        if c in pool_codes:
+            cnt[d] = cnt.get(d, 0) + 1
+    full = [d for d, n in cnt.items() if n >= len(pool_codes) * 0.9]
+    common_d1 = max(full) if full else None
     for _g, _n, code in POOL:
-        dates = sorted(d for (c, d) in shares.keys() if c == code)
+        dates = sorted(d for (c, d) in shares.keys() if c == code and (common_d1 is None or d <= common_d1))
         if len(dates) < 2:
             continue
         d0, d1 = dates[-2], dates[-1]

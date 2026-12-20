@@ -1883,7 +1883,8 @@ def run_analysis():
             {"key": "valuation", "label": "宽基估值分位数",
              "parts": [fmap["估值"]] if "估值" in fmap else []},
             {"key": "nfgj", "label": "ETF 资金跟踪",
-             "parts": [_part("ETF份额", fmap.get("ETF份额", {}).get("date")), _part("资金跟踪", nfgj_latest)]},
+             "parts": [_part("ETF份额", fmap.get("ETF份额", {}).get("date"), True),
+                       _part("资金跟踪", nfgj_latest, True)]},
         ]
         tab_status = []
         for t in tabs:
