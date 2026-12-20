@@ -20,36 +20,46 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pandas as pd
 import requests
+import yaml
 
-from paths import DATA_DIR
+from paths import DATA_DIR, CONFIG_FILE
 
-POOL = [
-    ("沪深300", "华泰柏瑞300", "510300.SH"),
-    ("沪深300", "易方达300", "510310.SH"),
-    ("沪深300", "华夏300", "510330.SH"),
-    ("沪深300", "嘉实300", "159919.SZ"),
-    ("沪深300", "天弘300", "515330.SH"),
-    ("中证1000", "南方1000", "512100.SH"),
-    ("中证1000", "华夏1000", "159845.SZ"),
-    ("中证1000", "广发1000", "560010.SH"),
-    ("中证1000", "富国1000", "159629.SZ"),
-    ("中证1000", "易方达1000", "159633.SZ"),
-    ("创业板", "易方达创业板", "159915.SZ"),
-    ("创业板", "广发创业板", "159952.SZ"),
-    ("创业板", "华安创业板50", "159949.SZ"),
-    ("上证50", "华夏上证50", "510050.SH"),
-    ("上证指数", "富国上证", "510210.SH"),
-    ("科创50", "华夏科创50", "588000.SH"),
-    ("科创50", "易方达科创50", "588080.SH"),
-    ("中证A500", "华泰柏瑞A500", "563360.SH"),
-    ("中证A500", "国泰A500", "159338.SZ"),
-    ("中证A500", "南方A500", "159352.SZ"),
-    ("中证A500", "易方达A500", "159361.SZ"),
-    ("中证A500", "华夏A500", "512050.SH"),
-    ("中证500", "南方500", "510500.SH"),
-    ("中证500", "嘉实500", "159922.SZ"),
-    ("中证2000", "华泰柏瑞2000", "563300.SH"),
-]
+
+def _short_name(name):
+    s = str(name or "").strip()
+    for suf in ("交易型开放式指数证券投资基金", "ETF"):
+        s = s.replace(suf, "")
+    return s or str(name or "")
+
+
+def load_pool():
+    """按 config.yaml 的 nfgj.indices 读取各指数全量 ETF 名单（与上方 ETF 资金跟踪同口径）。"""
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            cfg = (yaml.safe_load(f) or {}).get("nfgj", {}) or {}
+    except Exception:
+        cfg = {}
+    pool, seen = [], set()
+    for g in cfg.get("indices") or []:
+        key = g.get("key")
+        gname = g.get("name") or key
+        p = os.path.join(DATA_DIR, f"nfgj_etf_list_{key}.csv")
+        if not key or not os.path.exists(p):
+            continue
+        try:
+            d = pd.read_csv(p, dtype={"code": str})
+        except Exception:
+            continue
+        for r in d.itertuples(index=False):
+            code = str(getattr(r, "code", "") or "").strip()
+            if not code or "." not in code or code in seen:
+                continue
+            seen.add(code)
+            pool.append((gname, _short_name(getattr(r, "name", "") or code), code))
+    return pool
+
+
+POOL = load_pool()
 META = {code: {"group": g, "name": n} for g, n, code in POOL}
 
 FILE_1M = os.path.join(DATA_DIR, "etf_flow_1m.csv")
@@ -689,7 +699,8 @@ def main():
     sess = _session()
     codes = [c for _g, _n, c in POOL]
     rows_1m, rows_5m, rows_15m = [], [], []
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    print(f"[INFO] 全量 ETF 名单: {len(POOL)} 只 · {len(set(g for g,_n,_c in POOL))} 个大分组", flush=True)
+    with ThreadPoolExecutor(max_workers=8) as ex:
         f1 = {c: ex.submit(fetch_1m, sess, c) for c in codes}
         f5 = {c: ex.submit(fetch_5m, sess, c) for c in codes}
         f15 = {c: ex.submit(fetch_15m, sess, c) for c in codes}

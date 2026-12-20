@@ -175,7 +175,7 @@ def run_update():
             ("行业树", "fetch_sw_tree.py", 900),
             ("行业ETF", "fetch_etf_industry.py", 300),
             ("ETF资金", "fetch_nfgj.py", 900),
-            ("ETF分钟", "fetch_etf_flow.py", 600),
+            ("ETF分钟", "fetch_etf_flow.py", 1200),
             ("分析引擎", "analyze.py", 600),
             ("构建页面", "build_dashboard.py", 120),
         ]
