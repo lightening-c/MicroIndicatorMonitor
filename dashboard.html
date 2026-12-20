@@ -2082,6 +2082,10 @@ let _swStockMap=null;
 async function _swLoadStockMap(){
   if(_swStockMap) return _swStockMap;
   try{
+    const r=await fetch('data/analysis_trimmed.json?part=swmap');
+    if(r.ok){ _swStockMap=await r.json(); return _swStockMap; }
+  }catch(e){}
+  try{
     const r=await fetch('data/sw_stock_map.json?t='+Date.now(),{cache:'no-store'});
     if(r.ok) _swStockMap=await r.json();
   }catch(e){}

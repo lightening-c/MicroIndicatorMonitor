@@ -374,6 +374,18 @@ def build():
             json.dump(part_data, f, ensure_ascii=False)
         print(f"[OK] 扩展分片 {part}: {fp} ({os.path.getsize(fp)} bytes)")
 
+    # 行业个股映射单独分片（公网按需 ?part=swmap 加载，供行业成分股弹窗使用）
+    _swm = os.path.join(DATA_DIR, "sw_stock_map.json")
+    if os.path.exists(_swm):
+        try:
+            _sd = json.load(open(_swm, encoding="utf-8"))
+            if isinstance(_sd, dict) and _sd:
+                with open(os.path.join(DATA_DIR, "analysis_trimmed_swmap.json"), "w", encoding="utf-8") as f:
+                    json.dump(_sd, f, ensure_ascii=False)
+                print(f"[OK] 行业个股映射分片: {len(_sd)} 只")
+        except Exception as e:
+            print(f"[WARN] 读取 sw_stock_map.json 失败: {e}")
+
     js_str = json.dumps(data, ensure_ascii=False)
     with open(JS_FILE, "w", encoding="utf-8") as f:
         f.write("window.__ANALYSIS_DATA__ = ")
