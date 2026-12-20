@@ -117,6 +117,27 @@ def build():
         except Exception as e:
             print(f"[WARN] 读取 etf_flow_panels.json 失败: {e}")
 
+    # 公网 nginx 只放行 analysis_trimmed.json：把前端原先单独 fetch 的静态 JSON 一并打包
+    for fname, key in (
+        ("st_board.json", "st_board"),
+        ("zhaban.json", "zhaban"),
+        ("breadth5.json", "breadth5"),
+        ("ma60.json", "ma60"),
+        ("weipan_changes.json", "weipan_changes"),
+        ("st_changes.json", "st_changes"),
+        ("limit_details.json", "limit_details"),
+        ("weipan_cons.json", "weipan_cons"),
+        ("star50_cons.json", "star50_cons"),
+        ("bj50_cons_stocks.json", "bj50_cons_stocks"),
+    ):
+        fp = os.path.join(DATA_DIR, fname)
+        if os.path.exists(fp):
+            try:
+                with open(fp, "r", encoding="utf-8") as f:
+                    data[key] = json.load(f)
+            except Exception as e:
+                print(f"[WARN] 读取 {fname} 失败: {e}")
+
     _enrich_sw_tree(data)
     _enrich_sw_etf(data)
 

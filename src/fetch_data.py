@@ -23,6 +23,10 @@ from datetime import datetime, timedelta
 
 from paths import DATA_DIR, CONFIG_FILE
 
+import socket
+socket.setdefaulttimeout(30)   # 兜底：未显式设 timeout 的接口不无限挂起
+_LG_UNAVAILABLE = False        # 乐股乐一次失败后，本次运行后续指数直接走中证回退
+
 # ── 申万一级行业代码映射（31个行业）──
 SW_INDUSTRY_CODES = {
     "sw_food_beverage":    "801120",  # 食品饮料
@@ -468,6 +472,9 @@ def fetch_weipan_cons(limit=400):
             break
         for x in items:
             rows.append(x)
+    if len(rows) < 1000:
+        print(f"  [WARN] 东财全市场快照不可用（{len(rows)} 只），改用腾讯全市场快照")
+        rows = _qq_full_snapshot()
     valid = []
     st_list = []
     for x in rows:
@@ -1247,6 +1254,84 @@ def _qq_rank_rows():
             for more, _ in ex.map(page, range(100, pages * 100, 100)):
                 rows.extend(more)
     return rows, total
+
+
+def _qq_full_snapshot():
+    """腾讯全市场快照（沪深主板/创业/科创），转成与东财 clist 一致的 f 字段行。"""
+    out = []
+    try:
+        rows, _total = _qq_rank_rows()
+    except Exception as e:
+        print(f"  [WARN] 腾讯榜单获取失败: {e}")
+        rows = []
+    for x in rows:
+        try:
+            code = str(x.get("code") or "")[-6:]
+            if len(code) != 6:
+                continue
+            px = float(x.get("zxj"))
+            chg = float(x.get("zdf") or 0)
+            zd = float(x.get("zd") or 0)
+            out.append({
+                "f12": code, "f14": str(x.get("name") or ""),
+                "f2": px, "f3": chg,
+                "f6": float(x.get("turnover") or 0) * 1e4,
+                "f8": float(x.get("hsl") or 0),
+                "f18": round(px - zd, 3) if zd else None,
+                "f20": float(x.get("zsz") or 0) * 1e8,
+                "f21": float(x.get("ltsz") or 0) * 1e8,
+                "f26": "", "f100": "",
+            })
+        except Exception:
+            continue
+    if len(out) >= 1000:
+        # 腾讯榜单不含科创板（688），用交易所列表 + 腾讯行情补齐
+        try:
+            d = ak.stock_info_sh_name_code(symbol="科创板")
+            star = []
+            for _, r in d.iterrows():
+                c = str(r.get("证券代码") or "").zfill(6)
+                if len(c) == 6:
+                    ld = str(r.get("上市日期") or "")[:10].replace("-", "")
+                    star.append((c, str(r.get("证券简称") or ""), ld))
+            for i in range(0, len(star), 60):
+                chunk = star[i:i + 60]
+                try:
+                    rq = requests.get(
+                        "https://qt.gtimg.cn/q=" + ",".join("sh" + c for c, _n, _ld in chunk),
+                        headers={"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"},
+                        timeout=15)
+                    rq.encoding = "gbk"
+                    ld_map = {c: ld for c, _n, ld in chunk}
+                    nm_map = {c: n for c, n, _ld in chunk}
+                    for line in rq.text.strip().splitlines():
+                        f = line.split('="')[-1].rstrip('";').split("~")
+                        if len(f) < 46 or not f[2]:
+                            continue
+                        c = str(f[2]).zfill(6)
+                        try:
+                            px = float(f[3])
+                            prev = float(f[4])
+                            if px <= 0:
+                                continue
+                            out.append({
+                                "f12": c, "f14": f[1] or nm_map.get(c, ""),
+                                "f2": px, "f3": float(f[32]) if f[32] else 0.0,
+                                "f6": float(f[37] or 0) * 1e4,
+                                "f8": float(f[38] or 0),
+                                "f18": prev,
+                                "f20": float(f[45] or 0) * 1e8,
+                                "f21": float(f[44] or 0) * 1e8,
+                                "f26": ld_map.get(c, ""), "f100": "",
+                            })
+                        except Exception:
+                            continue
+                except Exception:
+                    continue
+        except Exception as e:
+            print(f"  [WARN] 科创板快照补充失败: {e}")
+    print(f"  [INFO] 腾讯全市场快照 {len(out)} 只")
+    return out
 
 
 def _breadth_qq():
@@ -2334,6 +2419,7 @@ def fetch_bj50_valuation():
 
 def fetch_index_valuation(index_code, index_name):
     """获取指数历史 PE/PB 及分位数（乐股乐数据源）"""
+    global _LG_UNAVAILABLE
     print(f"\n>> 采集: {index_name} 历史估值")
 
     cn_name = PE_INDEX_MAP.get(index_code)
@@ -2357,6 +2443,8 @@ def fetch_index_valuation(index_code, index_name):
             print(f"  [WARN] 乐股乐 PE 失败 ({index_name}): {e}")
     try:
         if index_code not in LG_DIRECT_CODES:
+            if _LG_UNAVAILABLE:
+                raise RuntimeError("乐股乐不可达，跳过本次")
             df_pe = ak.stock_index_pe_lg(symbol=cn_name)
         else:
             df_pe = None
@@ -2389,6 +2477,7 @@ def fetch_index_valuation(index_code, index_name):
             print(f"  [INFO] 获取 {index_name} PE_TTM={latest['PE_TTM']:.2f} {pb_info}")
             return result
     except Exception as e:
+        _LG_UNAVAILABLE = True
         print(f"  [WARN] 乐股乐 PE 失败 ({index_name}): {e}")
 
     # -- 回退：stock_zh_index_value_csindex (仅最近20期月频数据) --

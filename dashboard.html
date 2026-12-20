@@ -380,10 +380,10 @@ async function loadData(){
     const r=await fetch('data/analysis_trimmed.json');
     if(!r.ok) throw new Error('HTTP '+r.status);
     DATA=await r.json();
-    try{ const rs=await fetch('data/st_board.json?t='+Date.now(),{cache:'no-store'}); if(rs.ok) DATA.st_board=await rs.json(); }catch(e){}
-    try{ const rz=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'}); if(rz.ok) DATA.zhaban=await rz.json(); }catch(e){}
-    try{ const rb5=await fetch('data/breadth5.json?t='+Date.now(),{cache:'no-store'}); if(rb5.ok) DATA.breadth5=await rb5.json(); }catch(e){}
-    try{ const rm6=await fetch('data/ma60.json?t='+Date.now(),{cache:'no-store'}); if(rm6.ok) DATA.ma60=await rm6.json(); }catch(e){}
+    if(!DATA.st_board) try{ const rs=await fetch('data/st_board.json?t='+Date.now(),{cache:'no-store'}); if(rs.ok) DATA.st_board=await rs.json(); }catch(e){}
+    if(!DATA.zhaban) try{ const rz=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'}); if(rz.ok) DATA.zhaban=await rz.json(); }catch(e){}
+    if(!DATA.breadth5) try{ const rb5=await fetch('data/breadth5.json?t='+Date.now(),{cache:'no-store'}); if(rb5.ok) DATA.breadth5=await rb5.json(); }catch(e){}
+    if(!DATA.ma60) try{ const rm6=await fetch('data/ma60.json?t='+Date.now(),{cache:'no-store'}); if(rm6.ok) DATA.ma60=await rm6.json(); }catch(e){}
     renderAll();
     (function(){
       const b=document.getElementById('intradayBadge');
@@ -616,15 +616,19 @@ function _lbTxt(n){
   return v<=1?'首板':v+'连板';
 }
 async function showLimitDetail(kind){
-  let pool=null, detail=null;
-  try{
-    const rz=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'});
-    if(rz.ok) pool=await rz.json();
-  }catch(e){}
-  try{
-    const r=await fetch('data/limit_details.json?t='+Date.now(),{cache:'no-store'});
-    if(r.ok) detail=await r.json();
-  }catch(e){}
+  let pool=DATA.zhaban||null, detail=DATA.limit_details||null;
+  if(!pool){
+    try{
+      const rz=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'});
+      if(rz.ok) pool=await rz.json();
+    }catch(e){}
+  }
+  if(!detail){
+    try{
+      const r=await fetch('data/limit_details.json?t='+Date.now(),{cache:'no-store'});
+      if(r.ok) detail=await r.json();
+    }catch(e){}
+  }
   if(!detail) detail=(DATA.market_breadth||{}).limit_details||{};
 
   const isBJ=c=>/^(8|4|92)/.test(String(c||''));
@@ -693,9 +697,15 @@ async function showIndexCons(name){
 
   let d=null;
   try{
-    const r=await fetch(cfg[0]+'?t='+Date.now(),{cache:'no-store'});
-    if(r.ok) d=await r.json();
+    const _k=cfg[0].replace('data/','').replace('.json','');
+    if(DATA[_k]) d=DATA[_k];
   }catch(e){}
+  if(!d){
+    try{
+      const r=await fetch(cfg[0]+'?t='+Date.now(),{cache:'no-store'});
+      if(r.ok) d=await r.json();
+    }catch(e){}
+  }
   if(!d) d={list:[]};
   const rows=(d.list||[]).slice().sort((a,b)=>{
     const x=a.chg, y=b.chg;
@@ -721,11 +731,13 @@ async function showIndexCons(name){
   m.onclick=e=>{if(e.target===m) closeIndexCons();};
 }
 async function showWeipanChanges(){
-  let d=null;
-  try{
-    const r=await fetch('data/weipan_changes.json?t='+Date.now(),{cache:'no-store'});
-    if(r.ok) d=await r.json();
-  }catch(e){}
+  let d=DATA.weipan_changes||null;
+  if(!d){
+    try{
+      const r=await fetch('data/weipan_changes.json?t='+Date.now(),{cache:'no-store'});
+      if(r.ok) d=await r.json();
+    }catch(e){}
+  }
   if(!d) d={added:[],removed:[]};
   const add=d.added||[], del=d.removed||[];
   const tbl=(rows,color)=>{
@@ -765,11 +777,13 @@ const IDX_CODE_HINT={'上证综合指数':'60XXX','深证成指':'00XXX','创业
 function idxLabel(n){ if(n==='极致微盘400等权') return '微盘股400等权'; const h=IDX_CODE_HINT[n]; return h? n+' '+h : n; }
 function stLim(r){ const c=String(r.code||''); if(c.startsWith('300')||c.startsWith('301')||c.startsWith('688')) return 19.8; if(/^(8|4|92)/.test(c)) return 29.8; return 4.8; }
 async function showSTBoard(){
-  let d=null;
-  try{
-    const r=await fetch('data/st_board.json?t='+Date.now(),{cache:'no-store'});
-    if(r.ok) d=await r.json();
-  }catch(e){}
+  let d=DATA.st_board||null;
+  if(!d){
+    try{
+      const r=await fetch('data/st_board.json?t='+Date.now(),{cache:'no-store'});
+      if(r.ok) d=await r.json();
+    }catch(e){}
+  }
   if(!d) d={list:[]};
   const rows=(d.list||[]).slice().sort((a,b)=>(b.chg==null?-999:b.chg)-(a.chg==null?-999:a.chg));
   const upCount=rows.filter(r=>(r.chg||0)>=stLim(r)-0.15).length;
@@ -790,11 +804,13 @@ async function showSTBoard(){
 }
 
 async function showSTChanges(){
-  let d=null;
-  try{
-    const r=await fetch('data/st_changes.json?t='+Date.now(),{cache:'no-store'});
-    if(r.ok) d=await r.json();
-  }catch(e){}
+  let d=DATA.st_changes||null;
+  if(!d){
+    try{
+      const r=await fetch('data/st_changes.json?t='+Date.now(),{cache:'no-store'});
+      if(r.ok) d=await r.json();
+    }catch(e){}
+  }
   if(!d) d={added:[],removed:[]};
   const add=d.added||[], del=d.removed||[];
   const tbl=(rows,color)=>{
@@ -819,11 +835,13 @@ async function showSTChanges(){
 function closeIndexCons(){const m=document.getElementById('weipanModal'); if(m) m.style.display='none';}
 
 async function showZhabanDetail(mode){
-  let d=null;
-  try{
-    const r=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'});
-    if(r.ok) d=await r.json();
-  }catch(e){}
+  let d=DATA.zhaban||null;
+  if(!d){
+    try{
+      const r=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'});
+      if(r.ok) d=await r.json();
+    }catch(e){}
+  }
   if(!d) d=DATA.zhaban||{list:[]};
   const rows=(d.list||[]).slice().sort((a,b)=>(b.chg||0)-(a.chg||0));
   const fmtT=t=>{ if(!t||String(t).length<4) return '--'; const x=String(t).padStart(6,'0'); return x.slice(0,2)+':'+x.slice(2,4)+':'+x.slice(4,6); };
@@ -1965,7 +1983,10 @@ function _swL3Names(node){
 let _limDetailCache=null;
 async function _swLimitFallback(node,kind){
   if(!_limDetailCache){
-    try{ const r=await fetch('data/limit_details.json?t='+Date.now(),{cache:'no-store'}); if(r.ok) _limDetailCache=await r.json(); }catch(e){}
+    _limDetailCache=DATA.limit_details||null;
+    if(!_limDetailCache){
+      try{ const r=await fetch('data/limit_details.json?t='+Date.now(),{cache:'no-store'}); if(r.ok) _limDetailCache=await r.json(); }catch(e){}
+    }
     if(!_limDetailCache) _limDetailCache={up:[],down:[]};
   }
   const names=_swL3Names(node);
