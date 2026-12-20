@@ -2782,7 +2782,7 @@ function renderEtfFlowPanels(){
     const br=e.burst_count>0;
     const pulses=(e.pulses||[]).map(p=>p.start+'-'+p.end);
     const pTxt=pulses.length?(pulses.slice(0,3).join(' ')+(pulses.length>3?' 等'+pulses.length+'次':'')):'—';
-    rows+='<tr class="'+(br?'ef-burst':'')+'"><td>'+e.name+(br?'<span class="ef-burst-tag">爆量</span>':'')+'</td><td style="color:var(--dim)">'+e.group+'</td>'
+    rows+='<tr class="'+(br?'ef-burst':'')+'"><td>'+e.name+(br?'<span class="ef-burst-tag">爆量'+(e.burst_src==='5m'?'·5m':'')+'</span>':'')+'</td><td style="color:var(--dim)">'+e.group+'</td>'
       +'<td>'+efFmt(e.amount_yi,1)+'</td>'
       +'<td>'+(br?efFmt(e.burst_amt_yi,1):'—')+'</td>'
       +'<td>'+efFmt(e.vr,2)+'</td>'
@@ -2793,6 +2793,20 @@ function renderEtfFlowPanels(){
       +'<td style="text-align:left;font-size:11px;color:var(--dim)">'+pTxt+'</td>'
       +'<td style="color:'+(e.net_yi>0?'var(--up)':e.net_yi<0?'var(--down)':'var(--dim)')+'">'+efSign(e.net_yi,2)+'</td></tr>';
   });
+  const p15=F.pulses_15m||[], s15=F.pulses_15m_summary||{};
+  let rows15='';
+  p15.slice(0,20).forEach(x=>{
+    rows15+='<tr><td>'+fdate(x.date)+'</td>'
+      +'<td style="text-align:left">'+x.time+'<span class="ef-burst-tag" style="margin-left:6px;background:rgba(59,130,246,.16);color:#60a5fa">'+x.phase+'</span></td>'
+      +'<td style="text-align:left">'+x.name+'</td><td style="color:var(--dim)">'+x.group+'</td>'
+      +'<td>'+efFmt(x.amt_yi,2)+'</td><td>'+efFmt(x.r_day,1)+'×</td><td>'+efFmt(x.r_hist,1)+'×</td></tr>';
+  });
+  const phaseTxt=['早盘','盘中','午盘前','尾盘'].map(k=>k+' '+(((s15.by_phase||{})[k])||0)).join(' · ');
+  const html15='<div class="chart-panel full" style="margin-top:12px;padding:10px 12px">'
+    +'<div class="chart-title" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;font-size:13px"><span>15 分钟回溯（近 '+(s15.days||0)+' 个交易日 · 大脉冲记录）</span><span style="font-weight:400;font-size:11px;color:var(--dim)">共 '+(s15.count||0)+' 次 · '+phaseTxt+'</span></div>'
+    +(p15.length?'<div style="overflow-x:auto"><table class="ef-table"><thead><tr><th>日期</th><th style="text-align:left">时间 / 阶段</th><th style="text-align:left">ETF</th><th>分组</th><th>单根成交(亿)</th><th>当日倍数</th><th>历史倍数</th></tr></thead><tbody>'+rows15+'</tbody></table></div>':'<div style="font-size:12px;color:var(--dim);padding:8px">近 64 日无符合条件的大脉冲</div>')
+    +'<div style="font-size:11px;color:var(--dim);line-height:1.8;margin-top:8px">规则：15 分钟单根 ≥3 亿，相对当日 15 分钟中位数 ≥4×，且相对前置历史同槽中位数 ≥3×（样本 64 个交易日）。阶段：早盘 ≤10:30｜午盘前 11:00–11:30｜尾盘 ≥14:30｜其余为盘中。下表仅展示最近 20 条。</div>'
+    +'</div>';
   box.innerHTML =
    '<div class="chart-panel full" style="margin-top:12px;padding:12px 14px">'
   +'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">'
@@ -2835,8 +2849,9 @@ function renderEtfFlowPanels(){
     +'<div style="overflow-x:auto"><table class="ef-table"><thead><tr>'
       +'<th>ETF</th><th>分组</th><th>全天成交(亿)</th><th>爆量时段(亿)</th><th>量比</th><th>20日量能比</th><th>爆量次数</th><th>最大倍数</th><th>最大单分(亿)</th><th style="text-align:left">爆量时段</th><th>净申购(亿)</th>'
     +'</tr></thead><tbody>'+rows+'</tbody></table></div>'
-    +'<div style="font-size:11px;color:var(--dim);line-height:1.8;margin-top:8px">算法：1 分钟主检（剔除 09:30–09:35；IR≥7.5 且≥0.25 亿，或 IR≥14 且≥0.12 亿；间隔≤2 分钟合并，累计≥3 亿且≥2 分钟记大脉冲）；雷达 = 6 底分 + min(64, log10(1+amt/10)/log10(71)×64) + min(30, 只数×14+倍数×9+单分峰值×7) × min(1, amt/(amt+30))，amt=今日流入（亿元）。20 日均值取近 20 个完整交易日 5 分钟累计。数据源：腾讯 1 分钟、新浪 5 分钟、交易所份额。</div>'
-  +'</div>';
+    +'<div style="font-size:11px;color:var(--dim);line-height:1.8;margin-top:8px">算法：1 分钟主检（剔除 09:30–09:35；IR≥7.5 且≥0.25 亿，或 IR≥14 且≥0.12 亿；间隔≤2 分钟合并，累计≥3 亿且≥2 分钟记大脉冲）；1 分钟未触发时走 5 分钟兜底（相对当日中位数 ≥4.5× 且历史同槽中位数 ≥3× 且 ≥0.6 亿，或 ≥8×/≥4×/≥0.35 亿；相邻合并 ≥3 亿且峰值 ≥5×）；雷达 = 6 底分 + min(64, log10(1+amt/10)/log10(71)×64) + min(30, 只数×14+倍数×9+单分峰值×7) × min(1, amt/(amt+30))，amt=今日流入（亿元）。20 日均值取近 20 个完整交易日 5 分钟累计。数据源：腾讯 1 分钟、新浪 5/15 分钟、交易所份额。</div>'
+  +'</div>'
+  +html15;
 }
 
 function initEtfFlowCharts(){

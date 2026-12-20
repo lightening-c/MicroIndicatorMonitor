@@ -54,6 +54,7 @@ META = {code: {"group": g, "name": n} for g, n, code in POOL}
 
 FILE_1M = os.path.join(DATA_DIR, "etf_flow_1m.csv")
 FILE_5M = os.path.join(DATA_DIR, "etf_flow_5m.csv")
+FILE_15M = os.path.join(DATA_DIR, "etf_flow_15m.csv")
 FILE_OUT = os.path.join(DATA_DIR, "etf_flow_panels.json")
 
 HDR_TX = {"User-Agent": "Mozilla/5.0"}
@@ -63,6 +64,7 @@ MORNING = ("09:35", "11:30")
 AFTERNOON = ("13:00", "15:00")
 KEEP_1M_DAYS = 30
 KEEP_5M_DAYS = 70
+KEEP_15M_DAYS = 70
 
 
 def _sym(code):
@@ -122,14 +124,14 @@ def fetch_1m(sess, code):
     return rows
 
 
-def fetch_5m(sess, code):
-    """新浪 5 分钟 K 线（1023 根）。返回 rows。"""
+def fetch_5m(sess, code, scale="5"):
+    """新浪 K 线（1023 根；scale=5 约 21 日，scale=15 约 64 日）。返回 rows。"""
     sym = _sym(code)
     arr = []
     for attempt in range(4):
         try:
             r = sess.get("https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_=/CN_MarketDataService.getKLineData",
-                         params={"symbol": sym, "scale": "5", "ma": "no", "datalen": "1023"},
+                         params={"symbol": sym, "scale": str(scale), "ma": "no", "datalen": "1023"},
                          headers=HDR_SINA, timeout=15)
             text = r.text
             i, j = text.find("(["), text.rfind("]")
@@ -154,6 +156,11 @@ def fetch_5m(sess, code):
         except Exception:
             continue
     return rows
+
+
+def fetch_15m(sess, code):
+    """新浪 15 分钟 K 线（1023 根 ≈ 64 个交易日），用于 15 分钟回溯。"""
+    return fetch_5m(sess, code, scale="15")
 
 
 def _merge_store(path, rows, cols, keep_days):
@@ -360,7 +367,78 @@ def _net_subscription(shares, px, nav_alt=None):
     return result
 
 
-def build_panels(df1m, df5m, idx_rows=None):
+def _to_min(t):
+    return int(t[:2]) * 60 + int(t[3:5])
+
+
+def detect_burst_5m(day5m, hist_med):
+    """5 分钟兜底：当日相对当日中位数 ≥4.5 且相对历史同槽中位数 ≥3 且 ≥0.6 亿；
+    或 当日 ≥8 且历史 ≥4 且 ≥0.35 亿；相邻 5m 合并，合计 ≥3 亿且峰值 ≥5× 记大脉冲。"""
+    d = day5m.sort_values("time").copy()
+    if d.empty:
+        return pd.DataFrame()
+    med_day = float(d["amt"].median())
+    d["r_day"] = d["amt"] / med_day if med_day > 0 else 0.0
+    d["r_hist"] = d["amt"] / d["time"].map(hist_med)
+    c1 = (d["r_day"] >= 4.5) & (d["r_hist"] >= 3) & (d["amt"] >= 0.6e8)
+    c2 = (d["r_day"] >= 8) & (d["r_hist"] >= 4) & (d["amt"] >= 0.35e8)
+    hit = d[c1 | c2].copy()
+    if hit.empty:
+        return pd.DataFrame()
+    mins = hit["time"].map(_to_min)
+    hit["grp"] = (mins.diff().fillna(1e9) > 5).cumsum()
+    pulses = hit.groupby("grp").agg(
+        start=("time", "first"), end=("time", "last"), amt=("amt", "sum"),
+        peak_amt=("amt", "max"), peak_r_hist=("r_hist", "max"), peak_r_day=("r_day", "max"),
+    ).reset_index(drop=True)
+    return pulses[(pulses["amt"] >= 3e8) & (pulses["peak_r_hist"] >= 5)].reset_index(drop=True)
+
+
+def _phase15(t):
+    if t <= "10:30":
+        return "早盘"
+    if "11:00" <= t <= "11:30":
+        return "午盘前"
+    if t >= "14:30":
+        return "尾盘"
+    return "盘中"
+
+
+def scan_pulses_15m(df15m):
+    """近 64 日 15 分钟回溯：相对当日中位数 ≥4× 且相对前置历史同槽中位数 ≥3× 且单根 ≥3 亿。"""
+    events = []
+    if df15m is None or df15m.empty:
+        return events
+    for _g, _n, code in POOL:
+        sub = df15m[df15m["code"] == code]
+        if sub.empty:
+            continue
+        pv = sub.pivot_table(index="date", columns="time", values="amount", aggfunc="sum").sort_index()
+        pv = pv[pv.notna().sum(axis=1) >= 8]
+        if len(pv) < 5:
+            continue
+        day_med = pv.median(axis=1)
+        hist_med = pv.expanding().median().shift(1)
+        r_day = pv.div(day_med, axis=0)
+        r_hist = pv / hist_med
+        cond = (r_day >= 4) & (r_hist >= 3) & (pv >= 3e8)
+        for d in pv.index:
+            for t in pv.columns:
+                if bool(cond.at[d, t]):
+                    meta = META[code]
+                    events.append({
+                        "date": str(d), "time": str(t), "code": code,
+                        "name": meta["name"], "group": meta["group"],
+                        "amt_yi": round(float(pv.at[d, t]) / 1e8, 2),
+                        "r_day": round(float(r_day.at[d, t]), 1),
+                        "r_hist": round(float(r_hist.at[d, t]), 1),
+                        "phase": _phase15(str(t)),
+                    })
+    events.sort(key=lambda x: (x["date"], x["time"]), reverse=True)
+    return events
+
+
+def build_panels(df1m, df5m, idx_rows=None, df15m=None):
     if df1m.empty:
         raise RuntimeError("无 1 分钟数据")
     latest = sorted(df1m["date"].astype(str).unique())[-1]
@@ -378,6 +456,7 @@ def build_panels(df1m, df5m, idx_rows=None):
     today_total = float(pool_daily.loc[latest5]) if latest5 in pool_daily.index else 0.0
     prev5 = [d for d in pool_daily.index if d < latest5][-5:]
     avg5 = float(pool_daily.loc[prev5].mean()) if prev5 else None
+    prev5_days = [d for d in pool_daily.index if d < latest5][-15:]
     now = pd.Timestamp.now()
     progress = _progress(now) if str(latest5) == now.strftime("%Y%m%d") else 1.0
     if progress <= 0:
@@ -422,19 +501,47 @@ def build_panels(df1m, df5m, idx_rows=None):
             hist_median = hist.groupby("time")["amount"].median().to_dict()
         pulses, hit = detect_burst_1m(cur_day[["time", "amount"]].rename(columns={"amount": "amt"}).assign(code=code), hist_median) if hist_median else (pd.DataFrame(), pd.DataFrame())
         bcount = int(len(pulses))
-        max_ir = float(pulses["peak_ir"].max()) if bcount else 0.0
-        max_single = float(pulses["peak"].max()) / 1e8 if bcount else 0.0
+        burst_list = []
+        burst_src = ""
+        max_ir = 0.0
+        max_single = 0.0
         if bcount:
+            burst_src = "1m"
+            max_ir = float(pulses["peak_ir"].max())
+            max_single = float(pulses["peak"].max()) / 1e8
             pool_hit_ir.append(float(hit["ir"].max()) if len(hit) else 0.0)
             pool_max_single = max(pool_max_single, max_single)
-        burst_list = []
-        if bcount:
             for r in pulses.itertuples(index=False):
                 burst_list.append({
                     "start": r.start, "end": r.end,
                     "amt_yi": round(r.amt / 1e8, 2),
                     "peak_ir": round(r.peak_ir, 1),
+                    "src": "1m",
                 })
+        else:
+            # 5 分钟兜底：捕捉 1 分钟级别未达阈值、但 5 分钟成片放量的快速扫单
+            try:
+                d5 = df5m[(df5m["code"] == code) & (df5m["date"].astype(str) == str(latest5))][["time", "amount"]].rename(columns={"amount": "amt"}).sort_values("time")
+                h5 = df5m[(df5m["code"] == code) & (df5m["date"].astype(str).isin(prev5_days))]
+                if len(prev5_days) >= 2 and not d5.empty and not h5.empty:
+                    hm5 = h5.groupby("time")["amount"].median().to_dict()
+                    p5 = detect_burst_5m(d5, hm5)
+                    if len(p5):
+                        burst_src = "5m"
+                        bcount = int(len(p5))
+                        max_ir = float(p5["peak_r_hist"].max())
+                        max_single = float(p5["peak_amt"].max()) / 1e8
+                        pool_hit_ir.append(max_ir)
+                        pool_max_single = max(pool_max_single, max_single)
+                        for r in p5.itertuples(index=False):
+                            burst_list.append({
+                                "start": r.start, "end": r.end,
+                                "amt_yi": round(r.amt / 1e8, 2),
+                                "peak_ir": round(r.peak_r_hist, 1),
+                                "src": "5m",
+                            })
+            except Exception:
+                pass
         info = per.get(code, {})
         burst_amt_e = round(sum(p["amt_yi"] for p in burst_list), 2) if burst_list else 0.0
         etfs.append({
@@ -443,6 +550,7 @@ def build_panels(df1m, df5m, idx_rows=None):
             "vr": info.get("vr"),
             "ma20_ratio": info.get("ma20_ratio"),
             "burst_count": bcount,
+            "burst_src": burst_src,
             "burst_amt_yi": burst_amt_e,
             "max_ir": round(max_ir, 1),
             "max_single_yi": round(max_single, 2),
@@ -455,7 +563,11 @@ def build_panels(df1m, df5m, idx_rows=None):
     burst_minutes = set()
     for e in etfs:
         for p in e["pulses"]:
-            burst_minutes.update(_minute_range(p["start"], p["end"]))
+            st = p["start"]
+            if p.get("src") == "5m":
+                m0 = _to_min(st) - 4
+                st = f"{m0 // 60:02d}:{m0 % 60:02d}"
+            burst_minutes.update(_minute_range(st, p["end"]))
     pool_minute = [{"time": t, "amount_yi": round(float(v), 2), "burst": t in burst_minutes}
                    for t, v in pool_min.items()]
     peak_time = str(pool_min.idxmax()) if len(pool_min) else ""
@@ -521,6 +633,12 @@ def build_panels(df1m, df5m, idx_rows=None):
         else:
             ma_series.append({"date": d, "ma20": None})
 
+    ev15 = scan_pulses_15m(df15m)
+    by_phase = {}
+    for x in ev15:
+        by_phase[x["phase"]] = by_phase.get(x["phase"], 0) + 1
+    days15 = int(df15m["date"].nunique()) if df15m is not None and not df15m.empty else 0
+
     payload = {
         "asof": latest,
         "sample_days": len(prev1_days),
@@ -547,6 +665,8 @@ def build_panels(df1m, df5m, idx_rows=None):
         "index_minute": idx_line,
         "cum_today": cum_today,
         "cum_avg20": cum_avg20,
+        "pulses_15m": ev15[:120],
+        "pulses_15m_summary": {"days": days15, "count": len(ev15), "by_phase": by_phase},
         "net": {
             "asof": net_asof,
             "sum_yi": net_sum,
@@ -560,10 +680,11 @@ def main():
     t0 = time.time()
     sess = _session()
     codes = [c for _g, _n, c in POOL]
-    rows_1m, rows_5m = [], []
+    rows_1m, rows_5m, rows_15m = [], [], []
     with ThreadPoolExecutor(max_workers=6) as ex:
         f1 = {c: ex.submit(fetch_1m, sess, c) for c in codes}
         f5 = {c: ex.submit(fetch_5m, sess, c) for c in codes}
+        f15 = {c: ex.submit(fetch_15m, sess, c) for c in codes}
         for c in codes:
             try:
                 rows_1m.extend(f1[c].result())
@@ -573,31 +694,41 @@ def main():
                 rows_5m.extend(f5[c].result())
             except Exception as e:
                 print(f"[WARN] 5m {c} 失败 {type(e).__name__}")
+            try:
+                rows_15m.extend(f15[c].result())
+            except Exception as e:
+                print(f"[WARN] 15m {c} 失败 {type(e).__name__}")
 
     df1m = _merge_store(FILE_1M, rows_1m, ["date", "time", "code", "price", "volume", "amount"], KEEP_1M_DAYS)
     df5m = _merge_store(FILE_5M, rows_5m, ["date", "time", "code", "open", "high", "low", "close", "volume", "amount"], KEEP_5M_DAYS)
+    df15m = _merge_store(FILE_15M, rows_15m, ["date", "time", "code", "open", "high", "low", "close", "volume", "amount"], KEEP_15M_DAYS)
     df1m = df1m.astype({"date": str, "time": str, "code": str})
     df5m = df5m.astype({"date": str, "time": str, "code": str})
+    df15m = df15m.astype({"date": str, "time": str, "code": str})
     miss1 = [c for c in codes if c not in set(df1m[df1m["date"] == df1m["date"].max()]["code"])]
     miss5 = [c for c in codes if c not in set(df5m[df5m["date"] == df5m["date"].max()]["code"])]
+    miss15 = [c for c in codes if c not in set(df15m[df15m["date"] == df15m["date"].max()]["code"])]
     if miss1:
         print(f"[WARN] 1 分钟数据缺失: {miss1}")
     if miss5:
         print(f"[WARN] 5 分钟数据缺失: {miss5}")
+    if miss15:
+        print(f"[WARN] 15 分钟数据缺失: {miss15}")
     try:
         idx_rows = fetch_index_1m(sess, "sh000001")
     except Exception:
         idx_rows = []
 
-    payload = build_panels(df1m, df5m, idx_rows)
+    payload = build_panels(df1m, df5m, idx_rows, df15m)
     with open(FILE_OUT, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=1)
 
     p = payload["pool"]
+    s15 = payload.get("pulses_15m_summary") or {}
     print(f"[OK] ETF 资金面板: asof={payload['asof']} 样本={payload['sample_days']}日 "
           f"合计={p['total_yi']}亿 量比={p['vr']} 20日均={p['ma20_yi']}亿({p['ma20_ratio']}x) "
           f"爆量={p['burst_count']}只 雷达={p['score']}({p['tier']}) 净申购={payload['net']['sum_yi']}亿 "
-          f"用时{time.time()-t0:.1f}s")
+          f"15m回溯={s15.get('count')}次/{s15.get('days')}日 用时{time.time()-t0:.1f}s")
 
 
 if __name__ == "__main__":
