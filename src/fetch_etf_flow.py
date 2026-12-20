@@ -324,8 +324,12 @@ def fetch_index_1m(sess, sym="sh000001"):
     return rows
 
 
-def _net_subscription(shares, px):
-    """(今日份额 - 昨日份额) × 单位净值；用收盘价近似净值，并做拆分折算。"""
+def _net_subscription(shares, px, nav_alt=None):
+    """(今日份额 - 昨日份额) × 单位净值；用收盘价近似净值，并做拆分折算。
+
+    nav_alt：nfgj_px 未覆盖的代码（如 A500 / 上证指数 ETF）用 5 分钟收盘价兜底。
+    """
+    nav_alt = nav_alt or {}
     result = {}
     for _g, _n, code in POOL:
         dates = sorted(d for (c, d) in shares.keys() if c == code)
@@ -333,8 +337,8 @@ def _net_subscription(shares, px):
             continue
         d0, d1 = dates[-2], dates[-1]
         s0, s1 = shares.get((code, d0)), shares.get((code, d1))
-        n0 = px.get((code, d0))
-        n1 = px.get((code, d1))
+        n0 = px.get((code, d0)) or nav_alt.get((code, d0))
+        n1 = px.get((code, d1)) or nav_alt.get((code, d1))
         if s0 is None or s1 is None or n0 is None or n1 is None or n0 <= 0 or n1 <= 0:
             continue
         ratio = s1 / s0 if s0 else 0
@@ -469,7 +473,8 @@ def build_panels(df1m, df5m, idx_rows=None):
     # ---- 盘后净申购 ----
     shares = _load_shares()
     px = _load_px()
-    net = _net_subscription(shares, px)
+    nav_alt = df5m.groupby(["code", "date"])["close"].last().to_dict()
+    net = _net_subscription(shares, px, nav_alt)
     net_asof = max((v["date"] for v in net.values()), default="")
     for e in etfs:
         n = net.get(e["code"], {})
