@@ -166,7 +166,7 @@ def snapshot():
 
 
 def kline(code, lmt=KEEP):
-    """腾讯前复权日K -> (code, [(date, close), ...])（升序）；失败回退东财。"""
+    """腾讯前复权日K -> (code, [(date, close), ...])（升序）；失败依次回退新浪、东财。"""
     sym = _sym(code)
     try:
         r = S.get("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
@@ -174,6 +174,16 @@ def kline(code, lmt=KEEP):
         d = ((r.json() or {}).get("data") or {}).get(sym) or {}
         ks = d.get("qfqday") or d.get("day") or []
         rows = [(str(k[0]), float(k[2])) for k in ks if len(k) >= 3 and k[2]]
+        if rows:
+            return code, rows
+    except Exception:
+        pass
+    try:
+        r = S.get("https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData",
+                  params={"symbol": sym, "scale": "240", "ma": "no", "datalen": str(min(int(lmt), 1023))},
+                  headers=TH, timeout=20)
+        arr = r.json()
+        rows = [(str(x["day"])[:10], float(x["close"])) for x in arr if x.get("close")]
         if rows:
             return code, rows
     except Exception:
@@ -199,9 +209,14 @@ def _fetch_klines(codes, lmt, workers=WORKERS):
     codes = list(codes)
     if not codes:
         return out
+    fail = 0
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for code, rows in ex.map(lambda c: kline(c, lmt), codes):
             out[code] = rows
+            if not rows:
+                fail += 1
+    if fail:
+        print(f"  [WARN] 日K获取失败 {fail}/{len(codes)} 只")
     return out
 
 
