@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """站上枯荣线（收盘价 > MA60）家数：市场温度指标。
 
-data/price_hist.json 保存每只股票最近 KEEP 个交易日收盘价（默认 180 天），
+数据源：腾讯（全市场榜单 + 科创板/北交所行情 + 腾讯日 K），东财仅作回退。
+data/price_hist.json 保存每只股票最近 KEEP 个交易日收盘价，
 据此可同时计算「当日」与「过去 BACKFILL 个交易日」的站线家数。
 """
 import csv
@@ -22,52 +23,186 @@ KEEP = 800      # 保存的历史长度（约 3 年）
 MA = 60         # 默认均线周期（保留兼容）
 MA_LIST = (20, 60, 120, 250)  # 可切换的锚定均线
 BACKFILL = 760  # 最多回补的历史天数
+WORKERS = 32
 
 H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
      "Referer": "https://quote.eastmoney.com/"}
+TH = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
 S = requests.Session()
 S.trust_env = False
 FS = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048"
+
+
+def _sym(code):
+    c = str(code)
+    if c.startswith("6"):
+        return "sh" + c
+    if c.startswith(("8", "4", "92")):
+        return "bj" + c
+    return "sz" + c
 
 
 def _secid(code):
     return ("1." if code.startswith("6") else "0.") + code
 
 
-def snapshot():
+def _qq_rank_rows():
+    url = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
+    base = {"board_code": "aStock", "sort_type": "price", "direct": "down", "count": "100"}
+
+    def page(offset):
+        for _ in range(3):
+            try:
+                r = S.get(url, params={**base, "offset": str(offset)}, headers=TH, timeout=15)
+                data = (r.json() or {}).get("data") or {}
+                return data.get("rank_list") or [], int(data.get("total") or 0)
+            except Exception:
+                time.sleep(0.4)
+        return [], 0
+
+    rows, total = page(0)
+    if not rows:
+        return []
+    pages = min(100, (total + 99) // 100) if total else 1
+    if pages > 1:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for more, _ in ex.map(page, range(100, pages * 100, 100)):
+                rows.extend(more)
+    return rows
+
+
+def _qt_quotes(codes, batch=60):
+    """腾讯逐股行情 -> {code: (name, price, prev_close)}"""
+    out = {}
+    codes = list(codes)
+    for i in range(0, len(codes), batch):
+        chunk = codes[i:i + batch]
+        try:
+            r = S.get("https://qt.gtimg.cn/q=" + ",".join(_sym(c) for c in chunk),
+                      headers=TH, timeout=15)
+            r.encoding = "gbk"
+            for line in r.text.strip().splitlines():
+                f = line.split('="')[-1].rstrip('";').split("~")
+                if len(f) < 5 or not f[2]:
+                    continue
+                c = str(f[2]).zfill(6)
+                try:
+                    px = float(f[3])
+                    prev = float(f[4])
+                except Exception:
+                    continue
+                out[c] = (f[1], px, prev)
+        except Exception:
+            continue
+    return out
+
+
+def _em_snapshot():
     rows = []
     for pn in range(1, 80):
-        r = S.get("https://push2.eastmoney.com/api/qt/clist/get",
-                  params={"pn": pn, "pz": 100, "po": 0, "np": 1, "fltt": 2, "invt": 2,
-                          "fid": "f20", "fs": FS, "fields": "f12,f14,f2,f3"},
-                  headers=H, timeout=20, verify=False)
-        items = ((r.json() or {}).get("data") or {}).get("diff") or []
+        try:
+            r = S.get("https://push2.eastmoney.com/api/qt/clist/get",
+                      params={"pn": pn, "pz": 100, "po": 0, "np": 1, "fltt": 2, "invt": 2,
+                              "fid": "f20", "fs": FS, "fields": "f12,f14,f2,f3"},
+                      headers=H, timeout=20, verify=False)
+            items = ((r.json() or {}).get("data") or {}).get("diff") or []
+        except Exception:
+            break
         if not items:
             break
         for x in items:
             try:
                 code = str(x.get("f12"))
                 px = float(x.get("f2") or 0)
-                if px <= 0:
-                    continue
-                rows.append({"code": code, "name": str(x.get("f14")), "price": px,
-                             "chg": float(x.get("f3") or 0)})
+                if px > 0:
+                    rows.append({"code": code, "name": str(x.get("f14")), "price": px,
+                                 "chg": float(x.get("f3") or 0)})
             except Exception:
                 continue
     return rows
 
 
+def snapshot():
+    out = {}
+    for x in _qq_rank_rows():
+        try:
+            code = str(x.get("code") or "")[-6:]
+            px = float(x.get("zxj") or 0)
+            if len(code) == 6 and px > 0:
+                out[code] = {"code": code, "name": str(x.get("name") or ""), "price": px,
+                             "chg": float(x.get("zdf") or 0)}
+        except Exception:
+            continue
+    extra = set()
+    try:
+        import akshare as ak
+        d = ak.stock_info_sh_name_code(symbol="科创板")
+        for _, r in d.iterrows():
+            c = str(r.get("证券代码") or "").zfill(6)
+            if len(c) == 6:
+                extra.add(c)
+    except Exception as e:
+        print(f"  [WARN] 科创板列表失败: {type(e).__name__}")
+    try:
+        hist = json.load(open(HIST, encoding="utf-8"))
+        for c in hist:
+            if str(c).startswith(("8", "4", "92")):
+                extra.add(str(c))
+    except Exception:
+        pass
+    extra = sorted(c for c in extra if c not in out)
+    if extra:
+        for c, (nm, px, prev) in _qt_quotes(extra).items():
+            if px > 0:
+                out[c] = {"code": c, "name": nm, "price": px,
+                          "chg": round((px / prev - 1) * 100, 2) if prev else 0}
+    rows = list(out.values())
+    if len(rows) < 4000:
+        print(f"  [WARN] 腾讯快照仅 {len(rows)} 只，尝试东财回退")
+        em = _em_snapshot()
+        if len(em) > len(rows):
+            rows = em
+    return rows
+
+
 def kline(code, lmt=KEEP):
+    """腾讯前复权日K -> (code, [(date, close), ...])（升序）；失败回退东财。"""
+    sym = _sym(code)
+    try:
+        r = S.get("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+                  params={"param": f"{sym},day,,,{lmt},qfq"}, headers=TH, timeout=20)
+        d = ((r.json() or {}).get("data") or {}).get(sym) or {}
+        ks = d.get("qfqday") or d.get("day") or []
+        rows = [(str(k[0]), float(k[2])) for k in ks if len(k) >= 3 and k[2]]
+        if rows:
+            return code, rows
+    except Exception:
+        pass
     try:
         r = S.get("https://push2his.eastmoney.com/api/qt/stock/kline/get",
                   params={"secid": _secid(code), "klt": 101, "fqt": 1, "lmt": lmt,
-                          "end": "20500101", "fields1": "f1,f2,f3",
-                          "fields2": "f51,f53"},
+                          "end": "20500101", "fields1": "f1,f2,f3", "fields2": "f51,f53"},
                   headers=H, timeout=20, verify=False)
         ks = ((r.json() or {}).get("data") or {}).get("klines") or []
-        return code, [float(k.split(",")[1]) for k in ks if k]
+        rows = []
+        for k in ks:
+            parts = k.split(",")
+            if len(parts) >= 2:
+                rows.append((parts[0][:10], float(parts[1])))
+        return code, rows
     except Exception:
         return code, []
+
+
+def _fetch_klines(codes, lmt, workers=WORKERS):
+    out = {}
+    codes = list(codes)
+    if not codes:
+        return out
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for code, rows in ex.map(lambda c: kline(c, lmt), codes):
+            out[code] = rows
+    return out
 
 
 UNI_CACHE = os.path.join(DATA_DIR, "uni_cons.json")
@@ -139,10 +274,15 @@ def trade_dates(n=BACKFILL):
 
 
 def main():
+    dates = trade_dates(BACKFILL)
+    tdate = dates[-1] if dates else time.strftime("%Y-%m-%d")
+
     rows = snapshot()
     if len(rows) < 4000:
         print(f"  [WARN] 快照不足 {len(rows)} 只，跳过")
         return None
+    live = {r["code"]: r for r in rows}
+    print(f"  [INFO] 快照 {len(live)} 只（最新交易日 {tdate}）")
 
     hist = {}
     if os.path.exists(HIST):
@@ -151,39 +291,61 @@ def main():
         except Exception:
             hist = {}
 
-    live = {r["code"]: r for r in rows}
-    # 仅在「从未采集」或「历史不足一个均线周期」时回补，其余每天只追加当日收盘价
-    need = [c for c in live if len(hist.get(c) or []) < MA]
-    if need:
-        print(f"  [INFO] 需补历史 {len(need)} 只")
-        with ThreadPoolExecutor(max_workers=16) as ex:
-            for code, closes in ex.map(kline, need):
-                if len(closes) >= MA:
-                    hist[code] = closes[-KEEP:]
-
-    dates = trade_dates(BACKFILL)
-    tdate = dates[-1] if dates else time.strftime("%Y-%m-%d")
-
     prev = {}
     if os.path.exists(OUT):
         try:
             prev = json.load(open(OUT, encoding="utf-8"))
         except Exception:
             prev = {}
-    same_day = (prev.get("date") == tdate)
+    prev_date = prev.get("date")
 
-    # 1) 更新每只股票的最新收盘价
-    for code, z in live.items():
-        closes = hist.get(code) or []
-        if not closes:
-            continue
-        if same_day:
-            closes[-1] = z["price"]
-        else:
-            closes.append(z["price"])
-        hist[code] = closes[-KEEP:]
+    missing = []
+    if prev_date and prev_date < tdate:
+        missing = [d for d in dates if d > prev_date]
 
-    # 2) 逐日回算站线家数（多周期 × 多样本：全市场 / 中证800）
+    if len(missing) > 1:
+        # 多日缺口：用日K补齐每只股票缺失交易日的收盘价
+        print(f"  [INFO] 检测到 {len(missing)} 个交易日缺口（{prev_date} → {tdate}），用腾讯日K回补")
+        kd = _fetch_klines(list(live.keys()), len(missing) + 20)
+        new_codes = []
+        for code, z in live.items():
+            closes = hist.get(code) or []
+            if not closes:
+                new_codes.append(code)
+                continue
+            kmap = dict(kd.get(code) or [])
+            for d in missing:
+                closes.append(kmap.get(d, closes[-1]))
+            hist[code] = closes[-KEEP:]
+        if new_codes:
+            print(f"  [INFO] 新增/无历史股票 {len(new_codes)} 只，拉取日K底稿")
+            kd2 = _fetch_klines(new_codes, KEEP)
+            for code in new_codes:
+                closes = [c for _d, c in (kd2.get(code) or [])]
+                if closes:
+                    hist[code] = closes[-KEEP:]
+    else:
+        same_day = (prev_date == tdate)
+        need = [c for c in live if len(hist.get(c) or []) < MA]
+        if need:
+            print(f"  [INFO] 需补历史 {len(need)} 只")
+            kd = _fetch_klines(need, KEEP)
+            for code in need:
+                closes = [c for _d, c in (kd.get(code) or [])]
+                if len(closes) >= MA:
+                    hist[code] = closes[-KEEP:]
+        # 更新每只股票的最新收盘价
+        for code, z in live.items():
+            closes = hist.get(code) or []
+            if not closes:
+                continue
+            if same_day:
+                closes[-1] = z["price"]
+            else:
+                closes.append(z["price"])
+            hist[code] = closes[-KEEP:]
+
+    # 逐日回算站线家数（多周期 × 多样本：全市场 / 中证800）
     n_days = len(dates)
     periods = list(MA_LIST)
     members = universe_members(list(hist.keys()))
