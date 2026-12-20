@@ -254,11 +254,26 @@ def build():
         if len(ts) > 120:
             entry["ts_data"] = ts[-120:]
 
-    # 长序列抽样：近期逐日保留，早期等距抽样，保持趋势形状
+    # ETF 资金跟踪长序列：全部按日保留（不抽样）；剔除图表未用字段并轻度取整以控制体积
+    _nfgj_keys = ("date", "pct", "idx_level", "amt_diff", "etf_mv_yi", "d20", "d60")
+    _nfgj_dec = {"pct": 3, "idx_level": 2, "amt_diff": 2, "etf_mv_yi": 2, "d20": 4, "d60": 4}
     for item in (data.get("nfgj") or {}).get("items", []):
         ts = item.get("ts")
-        if isinstance(ts, list) and len(ts) > 302:
-            item["ts"] = _sample_rows(ts[:-242], 60) + ts[-242:]
+        if isinstance(ts, list) and ts:
+            new_ts = []
+            for p in ts:
+                if not isinstance(p, dict):
+                    continue
+                q = {}
+                for k in _nfgj_keys:
+                    if k not in p:
+                        continue
+                    v = p[k]
+                    if isinstance(v, float):
+                        v = round(v, _nfgj_dec.get(k, 3))
+                    q[k] = v
+                new_ts.append(q)
+            item["ts"] = new_ts
     proxy = (data.get("market_crowding") or {}).get("proxy")
     if isinstance(proxy, dict) and isinstance(proxy.get("ts_data"), list):
         proxy["ts_data"] = _sample_rows(proxy["ts_data"], 300)
