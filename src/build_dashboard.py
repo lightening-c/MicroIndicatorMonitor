@@ -128,6 +128,14 @@ def _enrich_sw_tree(data):
     l2 = {x["name"]: x for x in tree.get("l2", [])}
     l3 = {x["name"]: x for x in tree.get("l3", [])}
     nodes = tree.get("l1", []) + tree.get("l2", []) + tree.get("l3", [])
+    stock_map = {}
+    psm = os.path.join(DATA_DIR, "sw_stock_map.json")
+    if os.path.exists(psm):
+        try:
+            with open(psm, "r", encoding="utf-8") as f:
+                stock_map = json.load(f)
+        except Exception:
+            stock_map = {}
     for n in nodes:
         n["limit_up_raw"] = n.get("limit_up")
         n["limit_down_raw"] = n.get("limit_down")
@@ -136,24 +144,35 @@ def _enrich_sw_tree(data):
     unmatched = 0
     for kind, key in (("up", "limit_list_up"), ("down", "limit_list_down")):
         for it in ld.get(kind, []) or []:
+            code = str(it.get("code") or "").zfill(6)
+            sm = stock_map.get(code) or {}
             n3 = l3.get(it.get("industry"))
+            if not n3:
+                n3 = l3.get(sm.get("l3"))
             if not n3:
                 unmatched += 1
                 continue
             n2 = l2.get(n3.get("parent"))
             n1 = l1.get(n2.get("parent")) if n2 else None
             slim = {k: it.get(k) for k in _LIMIT_FIELDS}
+            if sm:
+                slim["industry"] = sm.get("l3") or slim.get("industry")
+                for k in ("price", "chg", "amount_yi", "turnover", "mv_yi", "float_mv_yi", "float_pct"):
+                    if slim.get(k) is None and sm.get(k) is not None:
+                        slim[k] = sm.get(k)
+                if not slim.get("name"):
+                    slim["name"] = sm.get("name")
             for n in (n3, n2, n1):
                 if n:
                     n[key].append(slim)
-    total_pool = len(ld.get("up") or []) + len(ld.get("down") or [])
-    if total_pool and unmatched == 0:
+    pool_up = sum(len(x["limit_list_up"]) for x in tree.get("l3", []))
+    pool_down = sum(len(x["limit_list_down"]) for x in tree.get("l3", []))
+    if pool_up or pool_down:
         for n in nodes:
             n["limit_up"] = len(n["limit_list_up"])
             n["limit_down"] = len(n["limit_list_down"])
-    print(f"[OK] 行业树注入涨停明细：涨停 {sum(len(x['limit_list_up']) for x in tree.get('l3', []))} / "
-          f"跌停 {sum(len(x['limit_list_down']) for x in tree.get('l3', []))}（未匹配 {unmatched}）"
-          + ("" if (total_pool and unmatched == 0) else "，保留成分股快照口径涨停统计"))
+    print(f"[OK] 行业树注入涨停明细：涨停 {pool_up} / 跌停 {pool_down}（未匹配 {unmatched}）"
+          + ("" if (pool_up or pool_down) else "，保留成分股快照口径涨停统计"))
 
 
 def _enrich_sw_etf(data):
