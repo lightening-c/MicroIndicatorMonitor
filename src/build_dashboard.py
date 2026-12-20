@@ -257,8 +257,8 @@ def build():
     # 长序列抽样：近期逐日保留，早期等距抽样，保持趋势形状
     for item in (data.get("nfgj") or {}).get("items", []):
         ts = item.get("ts")
-        if isinstance(ts, list) and len(ts) > 262:
-            item["ts"] = _sample_rows(ts[:-242], 20) + ts[-242:]
+        if isinstance(ts, list) and len(ts) > 302:
+            item["ts"] = _sample_rows(ts[:-242], 60) + ts[-242:]
     proxy = (data.get("market_crowding") or {}).get("proxy")
     if isinstance(proxy, dict) and isinstance(proxy.get("ts_data"), list):
         proxy["ts_data"] = _sample_rows(proxy["ts_data"], 300)

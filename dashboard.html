@@ -3498,16 +3498,26 @@ function initNfgjCharts(){
   if(!items.length) return;
   const cur=items[Math.min(nfgjIdx, items.length-1)];
   const allTs=cur.ts||[];
-  const winDays={'1d':1,'1w':5,'1m':21,'6m':121,'1y':242,'3y':726,'5y':1210}[nfgjRange];
-  const ts=winDays?allTs.slice(-winDays):allTs;
+  const fmtD=s=>{ s=String(s||''); return s.length===8? s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6,8): s; };
+  const winDays={'1d':1,'1w':5,'1m':21,'6m':121,'1y':242}[nfgjRange];
+  let ts;
+  if((nfgjRange==='3y'||nfgjRange==='5y') && allTs.length){
+    const backDays=nfgjRange==='3y'?1095:1825;
+    const lastD=new Date(fmtD(allTs[allTs.length-1].date)+'T00:00:00');
+    const cut=new Date(lastD.getTime()-backDays*86400000);
+    const cutS=cut.getFullYear()+String(cut.getMonth()+1).padStart(2,'0')+String(cut.getDate()).padStart(2,'0');
+    ts=allTs.filter(p=>String(p.date||'')>=cutS);
+  } else {
+    ts=winDays?allTs.slice(-winDays):allTs;
+  }
   const few=ts.length<=10;
-  const dates=ts.map(p=>p.date);
-  const pct=ts.map(p=>p.pct);
-  const idxL=ts.map(p=>p.idx_level);
-  const amtD=ts.map(p=>p.amt_diff);
-  const mv=ts.map(p=>p.etf_mv_yi);
-  const d20=ts.map(p=>p.d20);
-  const d60=ts.map(p=>p.d60);
+  const dates=ts.map(p=>fmtD(p.date));
+  const pct=ts.map(p=>[fmtD(p.date), p.pct]);
+  const idxL=ts.map(p=>[fmtD(p.date), p.idx_level]);
+  const amtD=ts.map(p=>[fmtD(p.date), p.amt_diff]);
+  const mv=ts.map(p=>[fmtD(p.date), p.etf_mv_yi]);
+  const d20=ts.map(p=>[fmtD(p.date), p.d20]);
+  const d60=ts.map(p=>[fmtD(p.date), p.d60]);
   const conv=cur.conv_yi_per_pp||0;
 
   const axisBase={axisLine:{lineStyle:{color:CS('--c-axis-line')}},axisLabel:{color:CS('--c-axis'),fontSize:11},
@@ -3518,7 +3528,7 @@ function initNfgjCharts(){
     ['20240122','国家队大额申购'], ['20240206','汇金公告扩大增持'],
     ['20240923','政策组合拳前夜大额申购'], ['20250407','关税冲击后护盘'],
     ['20260115','转为大额赎回'], ['20261009','重新净申购'],
-  ].filter(e=>dates.includes(e[0])) : [];
+  ].filter(e=>dates.includes(fmtD(e[0]))) : [];
 
   // 主图：占比 + 指数点位 + 成交额日变化
   const c1=echarts.init(document.getElementById('chart_nfgj_main'));
@@ -3526,13 +3536,23 @@ function initNfgjCharts(){
   c1.setOption({
     tooltip:{trigger:'axis',axisPointer:{type:'line',lineStyle:{color:'rgba(0,229,255,0.55)',width:1}},
       confine:true,backgroundColor:CS('--c-tip-bg'),borderColor:CS('--c-tip-border'),
-      textStyle:{color:CS('--c-text-chart'),fontSize:12}},
+      textStyle:{color:CS('--c-text-chart'),fontSize:12},
+      formatter:ps=>{
+        if(!ps||!ps.length) return '';
+        const dd=Array.isArray(ps[0].value)?ps[0].value[0]:(ps[0].axisValueLabel||ps[0].axisValue);
+        return dd+'<br>'+ps.map(p=>{
+          const v=Array.isArray(p.value)?p.value[1]:p.value;
+          const isPct=p.seriesIndex===2;
+          const s=v==null||isNaN(v)?'--':(isPct?Number(v).toFixed(2)+'%':(p.seriesIndex===1?Number(v).toFixed(0):Number(v).toFixed(2)));
+          return p.marker+p.seriesName+'：'+s;
+        }).join('<br>');
+      }},
     axisPointer:{link:[{xAxisIndex:'all'}],label:{backgroundColor:CS('--c-tip-label'),color:'#cfd8dc',fontSize:11}},
     legend:{show:!flat,top:0,left:'center',textStyle:{color:CS('--c-text-chart'),fontSize:10},
       data:[cur.name.replace(/ETF$/,'')+'ETF/流通市值','指数点位','成交额日变化']},
     grid:{left:G_L,right:G_R,top:flat?10:44,bottom:flat?24:46},
-    xAxis:{type:'category',data:dates,...axisBase,
-      axisLabel:{color:CS('--c-axis'),fontSize:9,formatter:v=>String(v).slice(0,7)}},
+    xAxis:{type:'time',...axisBase,
+      axisLabel:{color:CS('--c-axis'),fontSize:9,hideOverlap:true}},
     yAxis:[
       {type:'value',name:flat?'':'占比 (%)',nameTextStyle:{color:CS('--c-blue'),fontSize:10},
        axisLabel:{color:CS('--c-blue'),fontSize:9,formatter:v=>v.toFixed(1)},
@@ -3551,7 +3571,7 @@ function initNfgjCharts(){
         lineStyle:{color:CS('--c-Gray'),width:1.3},itemStyle:{color:CS('--c-Gray')}},
       {name:cur.name.replace(/ETF$/,'')+'ETF/流通市值',type:'line',data:pct,yAxisIndex:0,smooth:true,showSymbol:few,symbolSize:6,
         label:{show:few,color:'#4aa8ff',fontSize:11,position:'top',
-               formatter:p=>p.value==null?'':p.value.toFixed(2)+'%'},
+               formatter:p=>{const v=Array.isArray(p.value)?p.value[1]:p.value; return v==null||isNaN(v)?'':Number(v).toFixed(2)+'%';}},
         lineStyle:{color:CS('--c-blue'),width:2.2},itemStyle:{color:CS('--c-blue')},
         areaStyle:{color:'rgba(31,143,255,0.08)'},
         markLine:{symbol:'none',silent:true,animation:false,
@@ -3573,18 +3593,22 @@ function initNfgjCharts(){
         confine:true,backgroundColor:CS('--c-tip-bg'),borderColor:CS('--c-tip-border'),
         textStyle:{color:CS('--c-text-chart'),fontSize:12},
         formatter:p=>{
-          const v=p[0]?.value;
+          const raw=p[0]?.value;
+          const v=Array.isArray(raw)?raw[1]:raw;
           if(v==null) return '';
-          return `${p[0].axisValue}<br/>${win}日变化 ${v.toFixed(3)} pp<br/>折算净申购 ${(v*conv).toFixed(0)} 亿元`;
+          const dd=Array.isArray(raw)?raw[0]:(p[0].axisValueLabel||p[0].axisValue);
+          return `${dd}<br/>${win}日变化 ${Number(v).toFixed(3)} pp<br/>折算净申购 ${(v*conv).toFixed(0)} 亿元`;
         }},
       grid:{left:G_L,right:G_R,top:tiny?6:34,bottom:tiny?4:28},
-      xAxis:{type:'category',data:dates,...axisBase,
-        axisLabel:{show:!tiny,color:CS('--c-axis'),fontSize:9,formatter:v=>String(v).slice(0,7)}},
+      xAxis:{type:'time',...axisBase,
+        axisLabel:{show:!tiny,color:CS('--c-axis'),fontSize:9,hideOverlap:true}},
       yAxis:{type:'value',name:tiny?'':win+'日变化 (pp)',nameGap:8,splitNumber:tiny?2:4,
         nameTextStyle:{color:CS('--c-axis'),fontSize:10},
         axisLabel:{color:CS('--c-axis'),fontSize:9},splitLine:{lineStyle:{color:CS('--c-grid')}}},
-      series:[{type:'bar',data:arr.map(v=>({value:v,
-        itemStyle:{color:(v>=0?'rgba(214,39,40,0.85)':'rgba(44,160,44,0.85)')}})),
+      series:[{type:'bar',data:arr.map(pair=>{
+        const v=Array.isArray(pair)?pair[1]:pair;
+        return {value:pair,itemStyle:{color:(v>=0?'rgba(214,39,40,0.85)':'rgba(44,160,44,0.85)')}};
+      }),
         barMaxWidth:8}],
     });
     window.addEventListener('resize',()=>c.resize());
@@ -3599,10 +3623,17 @@ function initNfgjCharts(){
   c4.setOption({
     tooltip:{trigger:'axis',axisPointer:{type:'line',lineStyle:{color:'rgba(0,229,255,0.55)',width:1}},
       confine:true,backgroundColor:CS('--c-tip-bg'),borderColor:CS('--c-tip-border'),
-      textStyle:{color:CS('--c-text-chart'),fontSize:12}},
+      textStyle:{color:CS('--c-text-chart'),fontSize:12},
+      formatter:ps=>{
+        if(!ps||!ps.length) return '';
+        const raw=ps[0].value;
+        const dd=Array.isArray(raw)?raw[0]:(ps[0].axisValueLabel||ps[0].axisValue);
+        const v=Array.isArray(raw)?raw[1]:raw;
+        return dd+'<br>ETF 总规模：'+(v==null||isNaN(v)?'--':Number(v).toFixed(1)+' 亿');
+      }},
     grid:{left:G_L,right:G_R,top:tiny?6:34,bottom:tiny?4:26},
-    xAxis:{type:'category',data:dates,...axisBase,
-      axisLabel:{show:!tiny,color:CS('--c-axis'),fontSize:9,formatter:v=>String(v).slice(0,7)}},
+    xAxis:{type:'time',...axisBase,
+      axisLabel:{show:!tiny,color:CS('--c-axis'),fontSize:9,hideOverlap:true}},
     yAxis:{type:'value',name:tiny?'':'ETF 总规模 (亿元)',nameGap:8,splitNumber:tiny?2:4,
       nameTextStyle:{color:CS('--c-axis'),fontSize:10},
       axisLabel:{color:CS('--c-axis'),fontSize:9},splitLine:{lineStyle:{color:CS('--c-grid')}}},
