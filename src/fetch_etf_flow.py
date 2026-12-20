@@ -83,11 +83,18 @@ def _session():
 def fetch_1m(sess, code):
     """腾讯 day/query：近 5 个交易日 1 分钟数据。返回 rows。"""
     sym = _sym(code)
-    try:
-        r = sess.get("https://web.ifzq.gtimg.cn/appstock/app/day/query",
-                     params={"code": sym}, headers=HDR_TX, timeout=15)
-        days = ((r.json() or {}).get("data") or {}).get(sym, {}).get("data") or []
-    except Exception:
+    days = []
+    for attempt in range(3):
+        try:
+            r = sess.get("https://web.ifzq.gtimg.cn/appstock/app/day/query",
+                         params={"code": sym}, headers=HDR_TX, timeout=15)
+            days = ((r.json() or {}).get("data") or {}).get(sym, {}).get("data") or []
+            if days:
+                break
+        except Exception:
+            pass
+        time.sleep(0.6 * (attempt + 1))
+    if not days:
         return []
     rows = []
     for day in days:
@@ -118,14 +125,21 @@ def fetch_1m(sess, code):
 def fetch_5m(sess, code):
     """新浪 5 分钟 K 线（1023 根）。返回 rows。"""
     sym = _sym(code)
-    try:
-        r = sess.get("https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_=/CN_MarketDataService.getKLineData",
-                     params={"symbol": sym, "scale": "5", "ma": "no", "datalen": "1023"},
-                     headers=HDR_SINA, timeout=15)
-        text = r.text
-        i, j = text.find("(["), text.rfind("]")
-        arr = json.loads(text[i + 1:j + 1]) if i >= 0 and j > i else []
-    except Exception:
+    arr = []
+    for attempt in range(4):
+        try:
+            r = sess.get("https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_=/CN_MarketDataService.getKLineData",
+                         params={"symbol": sym, "scale": "5", "ma": "no", "datalen": "1023"},
+                         headers=HDR_SINA, timeout=15)
+            text = r.text
+            i, j = text.find("(["), text.rfind("]")
+            arr = json.loads(text[i + 1:j + 1]) if i >= 0 and j > i else []
+            if arr:
+                break
+        except Exception:
+            pass
+        time.sleep(0.8 * (attempt + 1))
+    if not arr:
         return []
     rows = []
     for x in arr:
@@ -559,6 +573,12 @@ def main():
     df5m = _merge_store(FILE_5M, rows_5m, ["date", "time", "code", "open", "high", "low", "close", "volume", "amount"], KEEP_5M_DAYS)
     df1m = df1m.astype({"date": str, "time": str, "code": str})
     df5m = df5m.astype({"date": str, "time": str, "code": str})
+    miss1 = [c for c in codes if c not in set(df1m[df1m["date"] == df1m["date"].max()]["code"])]
+    miss5 = [c for c in codes if c not in set(df5m[df5m["date"] == df5m["date"].max()]["code"])]
+    if miss1:
+        print(f"[WARN] 1 分钟数据缺失: {miss1}")
+    if miss5:
+        print(f"[WARN] 5 分钟数据缺失: {miss5}")
     try:
         idx_rows = fetch_index_1m(sess, "sh000001")
     except Exception:
