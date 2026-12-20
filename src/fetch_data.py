@@ -647,17 +647,27 @@ def fetch_weipan_cons(limit=400):
             print(f"  [WARN] 等权指数失败: {e}")
         print(f"  [INFO] 全A等权收益 {_ew}% -> 等权指数 {_ew_idx}")
 
-        # 创N日新高/新低家数（同花顺）
+        # 创N日新高/新低家数（同花顺；网络慢时限时 45 秒跳过）
         _hi5 = _hi20 = _hi60 = _lo5 = _lo20 = None
         try:
-            _hi5 = len(ak.stock_rank_xstp_ths(symbol="5日均线"))
-            _hi20 = len(ak.stock_rank_xstp_ths(symbol="20日均线"))
-            _hi60 = len(ak.stock_rank_xstp_ths(symbol="60日均线"))
-            _lo5 = len(ak.stock_rank_xxtp_ths(symbol="5日均线"))
-            _lo20 = len(ak.stock_rank_xxtp_ths(symbol="20日均线"))
-            print(f"  [OK] 新高/新低：5日 {_hi5}/{_lo5}，20日 {_hi20}/{_lo20}，60日新高 {_hi60}")
+            import signal as _sig
+            _old = None
+            if hasattr(_sig, "SIGALRM"):
+                _old = _sig.signal(_sig.SIGALRM, lambda s, f: (_ for _ in ()).throw(TimeoutError("同花顺统计超时")))
+                _sig.alarm(45)
+            try:
+                _hi5 = len(ak.stock_rank_xstp_ths(symbol="5日均线"))
+                _hi20 = len(ak.stock_rank_xstp_ths(symbol="20日均线"))
+                _hi60 = len(ak.stock_rank_xstp_ths(symbol="60日均线"))
+                _lo5 = len(ak.stock_rank_xxtp_ths(symbol="5日均线"))
+                _lo20 = len(ak.stock_rank_xxtp_ths(symbol="20日均线"))
+                print(f"  [OK] 新高/新低：5日 {_hi5}/{_lo5}，20日 {_hi20}/{_lo20}，60日新高 {_hi60}")
+            finally:
+                if _old is not None:
+                    _sig.alarm(0)
+                    _sig.signal(_sig.SIGALRM, _old)
         except Exception as e:
-            print(f"  [WARN] 新高新低统计失败: {e}")
+            print(f"  [WARN] 新高新低统计失败/超时跳过: {type(e).__name__}: {e}")
 
         if len(_all_chg) < 4000:
             print(f"  [WARN] 快照样本不足（{len(_all_chg)} 只），跳过本次宽度/比例写入以免污染数据")
