@@ -291,6 +291,8 @@ body::after {
 .ef-grid{display:grid;grid-template-columns:1.05fr 1fr 1fr;gap:12px}
 .ef-two{display:grid;grid-template-columns:1.15fr 1fr;gap:12px;margin-top:12px}
 .ef-explain-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.ef-guide-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;font-size:13px;line-height:1.9}
+@media(max-width:900px){.ef-guide-grid{grid-template-columns:1fr}}
 @media(max-width:1100px){.ef-grid,.ef-two,.ef-explain-grid{grid-template-columns:1fr}}
 .ef-table{width:100%;border-collapse:collapse;font-size:12px}
 .ef-table th,.ef-table td{padding:5px 8px;border-bottom:1px solid var(--line-faint);text-align:right;white-space:nowrap}
@@ -2880,19 +2882,13 @@ function renderEtfFlowPanels(){
     +(p15.length?'<div style="overflow-x:auto"><table class="ef-table"><thead><tr><th>日期</th><th style="text-align:left">时间 / 阶段</th><th style="text-align:left">ETF</th><th>分组</th><th>单根成交(亿)</th><th>当日倍数</th><th>历史倍数</th></tr></thead><tbody>'+rows15+'</tbody></table></div>':'<div style="font-size:12px;color:var(--dim);padding:8px">近 64 日无符合条件的大脉冲</div>')
     +'<div style="font-size:11px;color:var(--dim);line-height:1.8;margin-top:8px">规则：15 分钟单根 ≥3 亿，相对当日 15 分钟中位数 ≥4×，且相对前置历史同槽中位数 ≥3×（样本 64 个交易日）。阶段：早盘 ≤10:30｜午盘前 11:00–11:30｜尾盘 ≥14:30｜其余为盘中。下表仅展示最近 20 条。</div>'
     +'</div>';
-  const _exPos=E.filter(e=>e.burst_count>0&&e.net_yi>0).sort((a,b)=>(b.burst_amt_yi||0)-(a.burst_amt_yi||0))[0];
-  const _exNeg=E.filter(e=>e.burst_count>0&&e.net_yi<0).sort((a,b)=>(b.burst_amt_yi||0)-(a.burst_amt_yi||0))[0];
-  const _exCalm=E.filter(e=>!(e.burst_count>0)&&e.net_yi>0).sort((a,b)=>(b.net_yi||0)-(a.net_yi||0))[0];
-  const _exParts=[];
-  if(_exPos) _exParts.push('同向：'+_exPos.name+' 爆量 '+efFmt(_exPos.burst_amt_yi,1)+'亿 + 净申购 '+efSign(_exPos.net_yi,1)+'亿');
-  if(_exNeg) _exParts.push('背离：'+_exNeg.name+' 爆量 '+efFmt(_exNeg.burst_amt_yi,1)+'亿 但净申购 '+efSign(_exNeg.net_yi,1)+'亿');
-  if(_exCalm) _exParts.push('无爆量净申购：'+_exCalm.name+' '+efSign(_exCalm.net_yi,1)+'亿');
   box.innerHTML =
    '<div class="chart-panel full" style="margin-top:12px;padding:12px 14px">'
   +'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">'
   +'<span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="chart-title" style="margin:0;font-size:14px">宽基 ETF 资金实时雷达 · 全量宽基 ETF（'+N+' 只 · '+GN+' 大分组）</span>'
   +'<button class="rule-btn" onclick="showEtfFlowDetail()">详细解读</button>'
-  +'<button class="rule-btn" onclick="showEtfFlowHelp()">构建说明</button></span>'
+  +'<button class="rule-btn" onclick="showEtfFlowHelp()">构建说明</button>'
+  +'<button class="rule-btn" onclick="showEtfFlowGuide()">口径与怎么看</button></span>'
   +'<span style="font-size:12px;color:var(--dim)">数据日 '+dateTxt+' · 1 分钟样本 '+F.sample_days+' 日</span></div>'
   +'<div class="ef-grid">'
   +'<div class="chart-panel" style="padding:10px 12px;display:flex;flex-direction:column;gap:4px;margin:0">'
@@ -2914,24 +2910,6 @@ function renderEtfFlowPanels(){
     +'<div id="chart_etf_net" style="height:160px"></div>'
     +'<div style="font-size:11px;color:var(--dim)">以份额截至 '+netDate+' 盘后披露计 · （今日份额−昨日份额）× 收盘价近似净值 · 已剔除拆分（单日，非累计）</div>'
   +'</div>'
-  +'</div>'
-  +'</div>'
-  +'<div class="chart-panel full" style="margin-top:12px;padding:10px 14px;font-size:12px;line-height:1.75">'
-    +'<div class="chart-title" style="margin:0 0 6px;font-size:13px">口径与怎么看 <span style="font-weight:400;font-size:11px;color:var(--dim)">今日流入 vs 盘后净申购</span></div>'
-    +'<div class="ef-explain-grid">'
-      +'<div><b style="color:var(--accent)">① 今日流入（爆量时段成交额）</b><br>'
-        +'<span style="color:var(--dim)">盘中 1 分钟成交额相对历史同分钟中位数的倍数触发爆量（IR≥7.5 且 ≥0.25 亿，或 IR≥14 且 ≥0.12 亿），合并后累计 ≥3 亿且 ≥2 分钟；1 分钟未触发时用 5 分钟兜底。把爆量时段成交额加总即今日流入。</span><br>'
-        +'<span style="color:var(--text)"><b>本质是成交额、不是净流入</b>（同一分钟买卖双边都算），衡量盘中大资金交易有多猛、集中在哪只 ETF；也用于上方动向雷达主锚。</span></div>'
-      +'<div><b style="color:var(--accent)">② 截至盘后净申购估算（按 '+GN+' 分组）</b><br>'
-        +'<span style="color:var(--dim)">以份额截至日盘后披露为准：（当日份额 − 前一交易日份额）× 收盘价（近似净值），已做拆分折算；按 '+GN+' 大指数分组汇总全量 '+N+' 只成分 ETF。为<b>单日净申购（非累计）</b>。</span><br>'
-        +'<span style="color:var(--text)"><b>正数 = 一级市场净申购（资金进场），负数 = 净赎回（资金流出）</b>；收盘后才知道，偏确认性。</span></div>'
-      +'<div><b style="color:var(--accent)">③ 怎么合起来看</b><br>'
-        +'<span style="color:var(--text)">· <b>爆量 + 大额净申购</b>：真金白银扫货，信号最强；<br>'
-        +'· <b>爆量 + 净赎回</b>：放量可能是出货/套利/换手，别当利好；<br>'
-        +'· <b>有净申购、无爆量</b>：温和配置盘，无盘中抢筹；<br>'
-        +'· 两者数字不同很正常（成交额 ≠ 净额，盘中 ≠ 盘后）。</span><br>'
-        +'<span style="color:var(--dim)">当日样本：'+(_exParts.join('；')||'暂无典型样本')+'</span></div>'
-    +'</div>'
   +'</div>'
   +'<div class="ef-two">'
     +'<div class="chart-panel" style="margin:0;padding:10px 12px">'
@@ -3094,6 +3072,37 @@ function showEtfFlowDetail(){
     +'今日 15 分钟大脉冲：'+today15Txt+'。');
   html+='<div style="font-size:11px;color:var(--dim);line-height:1.8;margin-top:10px">以上解读全部由 data/etf_flow_panels.json 实时数据生成；口径与公式见「构建说明」。</div>';
   _openEtfFlowModal('宽基 ETF 资金雷达 · 详细解读（'+fdate(F.asof)+'）', html);
+}
+
+function showEtfFlowGuide(){
+  const F=DATA&&DATA.etf_flow;
+  if(!F||!F.pool){ toast('暂无 ETF 雷达数据，请先同步更新','err'); return; }
+  const E=F.etfs||[];
+  const NE=E.length, NG=new Set(E.map(e=>e.group)).size;
+  const fdate=s=>s?(String(s).length===8?s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6,8):s):'--';
+  const netDate=fdate(F.net&&F.net.asof);
+  const pos=E.filter(e=>e.burst_count>0&&e.net_yi>0).sort((a,b)=>(b.burst_amt_yi||0)-(a.burst_amt_yi||0))[0];
+  const neg=E.filter(e=>e.burst_count>0&&e.net_yi<0).sort((a,b)=>(b.burst_amt_yi||0)-(a.burst_amt_yi||0))[0];
+  const calm=E.filter(e=>!(e.burst_count>0)&&e.net_yi>0).sort((a,b)=>(b.net_yi||0)-(a.net_yi||0))[0];
+  const ex=[];
+  if(pos) ex.push('同向：'+pos.name+' 爆量 '+efFmt(pos.burst_amt_yi,1)+'亿 + 净申购 '+efSign(pos.net_yi,1)+'亿');
+  if(neg) ex.push('背离：'+neg.name+' 爆量 '+efFmt(neg.burst_amt_yi,1)+'亿 但净申购 '+efSign(neg.net_yi,1)+'亿');
+  if(calm) ex.push('无爆量净申购：'+calm.name+' '+efSign(calm.net_yi,1)+'亿');
+  const html='<div class="ef-guide-grid">'
+    +'<div><b style="color:var(--accent)">① 今日流入（爆量时段成交额）</b><br>'
+      +'<span style="color:var(--dim)">盘中 1 分钟成交额相对历史同分钟中位数的倍数触发爆量（IR≥7.5 且 ≥0.25 亿，或 IR≥14 且 ≥0.12 亿），合并后累计 ≥3 亿且 ≥2 分钟；1 分钟未触发时用 5 分钟兜底。把爆量时段成交额加总即今日流入。</span><br>'
+      +'<span style="color:var(--text)"><b>本质是成交额、不是净流入</b>（同一分钟买卖双边都算），衡量盘中大资金交易有多猛、集中在哪只 ETF；也用于上方动向雷达主锚。</span></div>'
+    +'<div><b style="color:var(--accent)">② 截至盘后净申购估算（按 '+NG+' 分组）</b><br>'
+      +'<span style="color:var(--dim)">以份额截至 '+netDate+' 盘后披露为准：（当日份额 − 前一交易日份额）× 收盘价（近似净值），已做拆分折算；按 '+NG+' 大指数分组汇总全量 '+NE+' 只成分 ETF。为<b>单日净申购（非累计）</b>。</span><br>'
+      +'<span style="color:var(--text)"><b>正数 = 一级市场净申购（资金进场），负数 = 净赎回（资金流出）</b>；收盘后才知道，偏确认性。</span></div>'
+    +'<div><b style="color:var(--accent)">③ 怎么合起来看</b><br>'
+      +'<span style="color:var(--text)">· <b>爆量 + 大额净申购</b>：真金白银扫货，信号最强；<br>'
+      +'· <b>爆量 + 净赎回</b>：放量可能是出货/套利/换手，别当利好；<br>'
+      +'· <b>有净申购、无爆量</b>：温和配置盘，无盘中抢筹；<br>'
+      +'· 两者数字不同很正常（成交额 ≠ 净额，盘中 ≠ 盘后）。</span></div>'
+    +'</div>'
+    +'<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line-faint);font-size:12px;color:var(--dim);line-height:1.8">当日样本：'+(ex.join('；')||'暂无典型样本')+'<br>详细公式见「构建说明」，当日明细见「详细解读」。</div>';
+  _openEtfFlowModal('宽基 ETF 资金雷达 · 口径与怎么看', html);
 }
 
 function showEtfFlowHelp(){

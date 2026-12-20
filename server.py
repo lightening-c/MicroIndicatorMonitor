@@ -65,6 +65,14 @@ def sample_rows(rows, limit):
 def miniapp_snapshot():
     """Return the public dashboard fields with mobile-sized historical series."""
     source = json.loads(open(os.path.join(DATA_DIR, "analysis_trimmed.json"), encoding="utf-8").read())
+    # 快照按 tab 分片后，补齐 miniapp 需要的分片数据
+    for _part in ("broad", "style", "industry", "sentiment", "etfval", "nfgj"):
+        _fp = os.path.join(DATA_DIR, f"analysis_trimmed_{_part}.json")
+        if os.path.exists(_fp):
+            try:
+                source.update(json.loads(open(_fp, encoding="utf-8").read()))
+            except Exception:
+                pass
     keys = (
         "update_time", "major_indices", "broad_indices", "style_indices", "industry_indices",
         "etf_valuation", "sentiment", "market_crowding", "nfgj", "fear_greed_index", "market_breadth",

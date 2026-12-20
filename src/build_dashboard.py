@@ -182,6 +182,78 @@ def _enrich_sw_etf(data):
     print(f"[OK] 行业树注入 ETF 映射：{hit} 个节点，匹配 {ei.get('matched', '?')} 只 ETF")
 
 
+def _clean_payload(data):
+    """清理前端未使用的字段，减小公网快照体积。"""
+    # ETF 资金跟踪（nfgj）：去掉未用字段
+    nfgj = data.get("nfgj")
+    if isinstance(nfgj, dict):
+        nfgj.pop("ranges", None)
+        for it in nfgj.get("items", []) or []:
+            if not isinstance(it, dict):
+                continue
+            for k in ("max_amt", "min_amt", "peak"):
+                it.pop(k, None)
+            if isinstance(it.get("latest"), dict):
+                it["latest"].pop("pct_std", None)
+
+    # ETF 雷达：net.items 只保留 code/net_yi；etfs 去掉未用字段
+    ef = data.get("etf_flow")
+    if isinstance(ef, dict):
+        net = ef.get("net")
+        if isinstance(net, dict) and isinstance(net.get("items"), list):
+            net["items"] = [{"code": x.get("code"), "net_yi": x.get("net_yi")}
+                            for x in net["items"] if isinstance(x, dict)]
+        for e in ef.get("etfs") or []:
+            if isinstance(e, dict):
+                e.pop("net_date", None)
+
+    # 市场拥挤度 / 市值结构：ts_data 只保留图表实际用到的字段
+    mc = data.get("market_crowding")
+    if isinstance(mc, dict):
+        for k in ("total_amount", "top5_amount"):
+            mc.pop(k, None)
+        cap = mc.get("cap")
+        if isinstance(cap, dict) and isinstance(cap.get("ts_data"), list):
+            keep = ("date", "hs300", "zz500", "small", "micro", "other", "bj",
+                    "hs300_mv", "zz500_mv", "small_mv", "micro_mv", "other_mv", "bj_mv", "d_total_mv")
+            cap["ts_data"] = [{k: p[k] for k in keep if k in p}
+                              for p in cap["ts_data"] if isinstance(p, dict)]
+        proxy = mc.get("proxy")
+        if isinstance(proxy, dict) and isinstance(proxy.get("ts_data"), list):
+            keep = ("date", "hs300", "zz500", "small", "micro", "other", "bj", "csi800",
+                    "hs300_amt", "zz500_amt", "small_amt", "micro_amt", "other_amt", "bj_amt", "d_total_amt")
+            proxy["ts_data"] = [{k: p[k] for k in keep if k in p}
+                                for p in proxy["ts_data"] if isinstance(p, dict)]
+
+    # 情绪与资金：margin_tracking 去掉未用的 mv；margin_cost 去掉未用说明
+    sen = data.get("sentiment")
+    if isinstance(sen, dict):
+        mt = sen.get("margin_tracking")
+        if isinstance(mt, dict) and isinstance(mt.get("ts_data"), list):
+            keep = ("date", "ratio", "bal", "idx", "d_bal", "d20", "d60")
+            mt["ts_data"] = [{k: p[k] for k in keep if k in p}
+                             for p in mt["ts_data"] if isinstance(p, dict)]
+        mcst = sen.get("margin_cost")
+        if isinstance(mcst, dict):
+            mcst.pop("liq_note", None)
+
+    # 个股明细类：去掉未用的 prev_close
+    for nm in ("weipan_cons", "st_board"):
+        obj = data.get(nm)
+        if isinstance(obj, dict) and isinstance(obj.get("list"), list):
+            for r in obj["list"]:
+                if isinstance(r, dict):
+                    r.pop("prev_close", None)
+
+    # 炸板/涨停池：去掉内部字段 _ltsz
+    zb = data.get("zhaban")
+    if isinstance(zb, dict):
+        for k in ("list", "zt_list", "reseal"):
+            for r in zb.get(k) or []:
+                if isinstance(r, dict):
+                    r.pop("_ltsz", None)
+
+
 def build():
     if not os.path.exists(ANALYSIS_FILE):
         print(f"[WARN] analysis_result.json 不存在，跳过构建")
@@ -281,6 +353,7 @@ def build():
         if isinstance(item, dict) and isinstance(item.get("ts_data"), list):
             item["ts_data"] = _sample_rows(item["ts_data"], 300)
 
+    _clean_payload(data)
     core_data = {k: v for k, v in data.items() if k not in EXT_KEYS}
     _mc = data.get("market_crowding")
     if isinstance(_mc, dict):
