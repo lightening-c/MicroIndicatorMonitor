@@ -8,15 +8,51 @@ from paths import DATA_DIR
 
 ANALYSIS_FILE = os.path.join(DATA_DIR, "analysis_result.json")
 TRIM_FILE = os.path.join(DATA_DIR, "analysis_trimmed.json")
-EXT_FILE = os.path.join(DATA_DIR, "analysis_trimmed_ext.json")
 JS_FILE = os.path.join(DATA_DIR, "analysis_data.js")
 
-# 首屏（市场总览）不需要的重数据，拆到 ?part=ext 懒加载
-EXT_KEYS = {
-    "ma60", "nfgj", "etf_flow", "etf_minute", "broad_indices", "market_crowding",
-    "weipan_cons", "star50_cons", "bj50_cons_stocks", "sw_tree",
-    "etf_valuation", "industry_indices", "style_indices", "sentiment",
+# 首屏（市场总览）不需要的数据按 tab 拆成小文件，由 server.py 的
+# GET /data/analysis_trimmed.json?part=<name> 按需返回
+EXT_PARTS = {
+    "broad": ("broad_indices",),
+    "style": ("style_indices",),
+    "industry": ("industry_indices", "sw_tree"),
+    "sentiment": ("sentiment", "market_crowding", "ma60"),
+    "etfval": ("etf_valuation",),
+    "nfgj": ("nfgj", "etf_flow", "etf_minute"),
 }
+EXT_KEYS = {k for keys in EXT_PARTS.values() for k in keys}
+
+
+def _ma60_compact(m):
+    """MA60 历史 dict 列表 -> 全局日期数组 + 每序列数值数组（约省 44% gzip）。"""
+    if not isinstance(m, dict) or not isinstance(m.get("mas"), dict):
+        return m
+    series = list(m["mas"].values())
+    for u in (m.get("unis") or {}).values():
+        series.extend(((u or {}).get("mas") or {}).values())
+    dates = None
+    for s in series:
+        if not isinstance(s, dict) or not isinstance(s.get("hist"), list) or not s["hist"]:
+            return m
+        ds = [x.get("date") for x in s["hist"]]
+        if dates is None:
+            dates = ds
+        elif ds != dates:
+            return m
+
+    def comp(s):
+        out = {k: v for k, v in s.items() if k != "hist"}
+        out["h"] = [[x.get("above"), x.get("total"), x.get("pct")] for x in (s.get("hist") or [])]
+        return out
+
+    return {
+        "date": m.get("date"), "above": m.get("above"), "total": m.get("total"), "pct": m.get("pct"),
+        "_dates": dates,
+        "mas": {k: comp(v) for k, v in m["mas"].items()},
+        "unis": {u: {"name": x.get("name"),
+                     "mas": {k: comp(v) for k, v in ((x.get("mas") or {}).items())}}
+                 for u, x in (m.get("unis") or {}).items()},
+    }
 
 
 def _build_etf_minute(data):
@@ -230,7 +266,6 @@ def build():
         if isinstance(item, dict) and isinstance(item.get("ts_data"), list):
             item["ts_data"] = _sample_rows(item["ts_data"], 300)
 
-    ext_data = {k: data[k] for k in list(data.keys()) if k in EXT_KEYS}
     core_data = {k: v for k, v in data.items() if k not in EXT_KEYS}
     _mc = data.get("market_crowding")
     if isinstance(_mc, dict):
@@ -239,9 +274,17 @@ def build():
     with open(TRIM_FILE, "w", encoding="utf-8") as f:
         json.dump(core_data, f, ensure_ascii=False)
     print(f"[OK] 精简版(首屏)已保存: {TRIM_FILE} ({os.path.getsize(TRIM_FILE)} bytes)")
-    with open(EXT_FILE, "w", encoding="utf-8") as f:
-        json.dump(ext_data, f, ensure_ascii=False)
-    print(f"[OK] 扩展数据已保存: {EXT_FILE} ({os.path.getsize(EXT_FILE)} bytes)")
+
+    for part, keys in EXT_PARTS.items():
+        part_data = {}
+        for k in keys:
+            if k not in data:
+                continue
+            part_data[k] = _ma60_compact(data[k]) if k == "ma60" else data[k]
+        fp = os.path.join(DATA_DIR, f"analysis_trimmed_{part}.json")
+        with open(fp, "w", encoding="utf-8") as f:
+            json.dump(part_data, f, ensure_ascii=False)
+        print(f"[OK] 扩展分片 {part}: {fp} ({os.path.getsize(fp)} bytes)")
 
     js_str = json.dumps(data, ensure_ascii=False)
     with open(JS_FILE, "w", encoding="utf-8") as f:

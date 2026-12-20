@@ -377,16 +377,29 @@ function syncTopbarHeight(){
 }
 window.addEventListener('resize', syncTopbarHeight);
 
-let _extLoaded=false, _extPromise=null;
-function loadExtData(){
-  if(_extLoaded) return Promise.resolve();
-  if(_extPromise) return _extPromise;
-  _extPromise=fetch('data/analysis_trimmed.json?part=ext').then(r=>r.ok?r.json():null).then(ext=>{
-    if(ext){ Object.assign(DATA, ext); _extLoaded=true; renderAll(); }
-  }).catch(e=>{
-    if(typeof toast==='function') toast('扩展数据加载失败，请刷新重试','err');
-  }).finally(()=>{ _extPromise=null; });
-  return _extPromise;
+const TAB_PARTS={1:'broad',2:'style',3:'industry',4:'sentiment',5:'etfval',6:'nfgj'};
+const _partsLoaded={}, _partPromises={};
+function _expandMa60(m){
+  if(!m||m._dates===undefined) return m;
+  const dates=m._dates;
+  const exp=s=>{ if(!s||!s.h) return s; const hist=dates.map((d,i)=>({date:d,above:s.h[i]?s.h[i][0]:null,total:s.h[i]?s.h[i][1]:null,pct:s.h[i]?s.h[i][2]:null})); const o=Object.assign({},s); delete o.h; o.hist=hist; return o; };
+  m.mas=Object.fromEntries(Object.entries(m.mas||{}).map(([k,v])=>[k,exp(v)]));
+  m.unis=Object.fromEntries(Object.entries(m.unis||{}).map(([u,x])=>[u,Object.assign({},x,{mas:Object.fromEntries(Object.entries(x.mas||{}).map(([k,v])=>[k,exp(v)]))})]));
+  return m;
+}
+function loadPart(name){
+  if(_partsLoaded[name]) return Promise.resolve(true);
+  if(_partPromises[name]) return _partPromises[name];
+  _partPromises[name]=fetch('data/analysis_trimmed.json?part='+name).then(r=>r.ok?r.json():null).then(p=>{
+    if(p){
+      if(p.ma60) p.ma60=_expandMa60(p.ma60);
+      Object.assign(DATA, p); _partsLoaded[name]=true;
+      if(TAB_PARTS[currentTab]===name) renderTab();
+      return true;
+    }
+    return false;
+  }).catch(()=>false).finally(()=>{ _partPromises[name]=null; });
+  return _partPromises[name];
 }
 
 async function loadData(){
@@ -398,7 +411,6 @@ async function loadData(){
     if(!DATA.zhaban) try{ const rz=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'}); if(rz.ok) DATA.zhaban=await rz.json(); }catch(e){}
     if(!DATA.breadth5) try{ const rb5=await fetch('data/breadth5.json?t='+Date.now(),{cache:'no-store'}); if(rb5.ok) DATA.breadth5=await rb5.json(); }catch(e){}
     renderAll();
-    setTimeout(loadExtData, 50);
     (function(){
       const b=document.getElementById('intradayBadge');
       const ia=DATA.intraday;
@@ -556,12 +568,6 @@ function makeMultiBarChart(domId, names, seriesNames, seriesData){
 function switchTab(idx){
   currentTab=idx;
   document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',i===idx));
-  if(typeof DATA!=='undefined'&&DATA&&!_extLoaded&&idx>0){
-    const content=document.getElementById('tabContent');
-    if(content) content.innerHTML='<div style="padding:60px;text-align:center;color:var(--dim)">数据加载中…</div>';
-    loadExtData();
-    return;
-  }
   renderTab();
 }
 
@@ -572,6 +578,13 @@ function renderAll(){
 
 function renderTab(){
   if(!DATA){ showEmptyState(); return; }
+  const _part=TAB_PARTS[currentTab];
+  if(_part && typeof _partsLoaded!=='undefined' && !_partsLoaded[_part]){
+    const c=document.getElementById('tabContent');
+    if(c) c.innerHTML='<div style="padding:60px;text-align:center;color:var(--dim)">数据加载中…</div>';
+    loadPart(_part);
+    return;
+  }
   const fns=[renderMarketOverview, renderBroadIndices, renderStyleIndices,
              renderIndustryIndices, renderSentiment, renderETFValuation, renderNfgj];
   const content=document.getElementById('tabContent');
