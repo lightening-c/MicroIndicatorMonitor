@@ -511,7 +511,10 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("ETag", etag)
             self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
-            self.send_header("Cache-Control", "public, max-age=0, must-revalidate")
+            if self.path.split("?")[0].startswith("/assets/"):
+                self.send_header("Cache-Control", "public, max-age=604800")
+            else:
+                self.send_header("Cache-Control", "public, max-age=0, must-revalidate")
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)

@@ -7,7 +7,6 @@
 <meta name="description" content="术理资管系统 - 微观指标跟踪与 ETF 资金监测。">
 <title>术理资管系统 - 微观指标检测</title>
 <link rel="icon" type="image/x-icon" href="/assets/favicon.ico?v=2">
-<script src="assets/echarts.min.js"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap');
 :root {
@@ -1194,8 +1193,26 @@ function layoutKpiGrids(){
 }
 window.addEventListener('resize',()=>{ if(DATA) layoutKpiGrids(); });
 
+let _echartsPromise=null;
+function ensureEcharts(){
+  if(typeof echarts!=='undefined') return Promise.resolve();
+  if(_echartsPromise) return _echartsPromise;
+  _echartsPromise=new Promise(resolve=>{
+    const s=document.createElement('script');
+    s.src='assets/echarts.min.js';
+    s.onload=()=>resolve();
+    s.onerror=()=>{ _echartsPromise=null; resolve(); };
+    document.head.appendChild(s);
+  });
+  return _echartsPromise;
+}
 function initAllCharts(){
   if(!DATA) return;
+  if(typeof echarts==='undefined'){
+    const tabAt=currentTab;
+    ensureEcharts().then(()=>{ if(DATA && currentTab===tabAt) initAllCharts(); });
+    return;
+  }
   switch(currentTab){
     case 0: initMarketCharts(); break;
     case 1: initBroadCharts(); break;
@@ -2940,7 +2957,8 @@ function showEtfMinute(code){
     +'<div id="chart_etf_single" style="height:420px;width:100%"></div>'
     +'<div style="font-size:11px;color:var(--dim);line-height:1.7;margin-top:8px">1 分钟成交额（柱，红色为爆量时段）与成交价（线，前复权/实时价口径）。爆量判定与上方雷达一致：1 分钟主检，未触发时 5 分钟兜底。</div>';
   _openEtfFlowModal('ETF 分时 · '+e.name+'（'+code+'）', body);
-  setTimeout(()=>{
+  const drawMinute=()=>{
+    if(typeof echarts==='undefined') return;
     const el=document.getElementById('chart_etf_single'); if(!el) return;
     let c=echarts.getInstanceByDom(el); if(c) c.dispose(); c=echarts.init(el);
     window._etfMinuteChart=c;
@@ -2972,7 +2990,9 @@ function showEtfMinute(code){
       window._etfMinuteResize=()=>{ if(window._etfMinuteChart) window._etfMinuteChart.resize(); };
       window.addEventListener('resize', window._etfMinuteResize);
     }
-  },60);
+  };
+  if(typeof echarts!=='undefined'){ setTimeout(drawMinute,60); }
+  else{ ensureEcharts().then(()=>setTimeout(drawMinute,60)); }
 }
 
 function _openEtfFlowModal(title, bodyHtml){
