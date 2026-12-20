@@ -138,6 +138,18 @@ def build():
             except Exception as e:
                 print(f"[WARN] 读取 {fname} 失败: {e}")
 
+    # ma60 历史很长（6 口径 × 4 均线 × 3000+ 天），前端最多看 5 年（1210 点）：裁剪后再打包
+    if isinstance(data.get("ma60"), dict):
+        _m = data["ma60"]
+        _m.pop("hist", None)
+        _ma60_series = list((_m.get("mas") or {}).values())
+        for _u in (_m.get("unis") or {}).values():
+            _ma60_series.extend(((_u or {}).get("mas") or {}).values())
+        _keep60 = 1220
+        for _s in _ma60_series:
+            if isinstance(_s, dict) and isinstance(_s.get("hist"), list) and len(_s["hist"]) > _keep60:
+                _s["hist"] = _s["hist"][-_keep60:]
+
     _enrich_sw_tree(data)
     _enrich_sw_etf(data)
 
