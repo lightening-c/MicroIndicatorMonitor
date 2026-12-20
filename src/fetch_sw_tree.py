@@ -24,8 +24,45 @@ import akshare as ak
 import pandas as pd
 from paths import DATA_DIR
 
+import subprocess
+from bs4 import BeautifulSoup
+
+# 绕过系统代理（akshare 部分接口会读取环境代理导致 ProxyError）
+for _pk in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+    os.environ.pop(_pk, None)
+os.environ["NO_PROXY"] = "*"
+os.environ["no_proxy"] = "*"
+
 OUT = os.path.join(DATA_DIR, "sw_tree.json")
 WORKERS = 8
+
+_LG_BASE = "https://legulegu.com/stockdata/sw-industry-overview"
+
+
+def _lg_html(level):
+    url = _LG_BASE if level == 1 else f"{_LG_BASE}/items?level={level}"
+    raw = subprocess.check_output(
+        ["curl", "-s", "-k", "-m", "15", "-A", "Mozilla/5.0",
+         "-H", "X-Requested-With: XMLHttpRequest", url],
+        timeout=20,
+    )
+    return raw.decode("utf-8", "ignore")
+
+
+def _conv_html(html, need_parent):
+    soup = BeautifulSoup(html, "lxml")
+    codes = [x.get_text().strip() for x in soup.find_all("div", attrs={"class": "lg-industries-item-chinese-title"})]
+    nums = [x.get_text().strip() for x in soup.find_all("div", attrs={"class": "lg-industries-item-number"})]
+    out = []
+    for c, nm in zip(codes, nums):
+        code = str(c).split(".")[0].strip()
+        if not code:
+            continue
+        item = {"code": code, "name": nm.split("(")[0].strip()}
+        if need_parent:
+            item["parent"] = nm.split("[", 1)[1].split("]", 1)[0].strip() if "[" in nm and "]" in nm else ""
+        out.append(item)
+    return out
 
 
 def _log(msg):
@@ -46,28 +83,41 @@ def _conv(df, need_parent):
 
 
 def _hierarchy():
-    """返回 (l1, l2, l3)；接口异常时沿用上一次成功保存的层级。"""
+    """返回 (l1, l2, l3)；乐咕乐股（含懒加载二三级）→ akshare → 旧文件。"""
     l1 = l2 = l3 = None
+    try:
+        l1 = _conv_html(_lg_html(1), False)
+        l2 = _conv_html(_lg_html(2), True)
+        l3 = _conv_html(_lg_html(3), True)
+        if not (l1 and l2 and l3):
+            raise RuntimeError(f"层级不完整 {len(l1 or [])}/{len(l2 or [])}/{len(l3 or [])}")
+        _log(f"层级接口(乐咕): 一级 {len(l1)} / 二级 {len(l2)} / 三级 {len(l3)}")
+        return l1, l2, l3
+    except Exception as e:
+        _log(f"[WARN] 乐咕层级失败 {type(e).__name__}: {str(e)[:80]}，尝试 akshare")
+        l1 = l2 = l3 = None
     try:
         l1 = _conv(ak.sw_index_first_info(), False)
         l2 = _conv(ak.sw_index_second_info(), True)
         l3 = _conv(ak.sw_index_third_info(), True)
-        _log(f"层级接口: 一级 {len(l1)} / 二级 {len(l2)} / 三级 {len(l3)}")
+        if l1 and l2 and l3:
+            _log(f"层级接口(akshare): 一级 {len(l1)} / 二级 {len(l2)} / 三级 {len(l3)}")
+            return l1, l2, l3
+        raise RuntimeError(f"层级不完整 {len(l1 or [])}/{len(l2 or [])}/{len(l3 or [])}")
     except Exception as e:
-        _log(f"[WARN] 层级接口失败 {type(e).__name__}，尝试沿用旧文件")
+        _log(f"[WARN] akshare 层级失败 {type(e).__name__}: {str(e)[:80]}，沿用旧文件")
 
-    if not l1:
-        if os.path.exists(OUT):
-            old = json.load(open(OUT, encoding="utf-8"))
-            l1 = [{"code": x["code"], "name": x["name"]} for x in old.get("l1", [])]
-            l2 = [{"code": x["code"], "name": x["name"], "parent": x.get("parent")}
-                  for x in old.get("l2", [])]
-            l3 = [{"code": x["code"], "name": x["name"], "parent": x.get("parent")}
-                  for x in old.get("l3", [])]
+    if os.path.exists(OUT):
+        old = json.load(open(OUT, encoding="utf-8"))
+        l1 = [{"code": x["code"], "name": x["name"]} for x in old.get("l1", [])]
+        l2 = [{"code": x["code"], "name": x["name"], "parent": x.get("parent")}
+              for x in old.get("l2", [])]
+        l3 = [{"code": x["code"], "name": x["name"], "parent": x.get("parent")}
+              for x in old.get("l3", [])]
+        if l1 and l2 and l3:
             _log(f"沿用旧层级: 一级 {len(l1)} / 二级 {len(l2)} / 三级 {len(l3)}")
-        else:
-            raise RuntimeError("申万层级接口不可用，且无旧文件可沿用")
-    return l1, l2, l3
+            return l1, l2, l3
+    raise RuntimeError("申万层级接口不可用，且无完整旧文件可沿用")
 
 
 def _realtime(level):
@@ -99,12 +149,32 @@ def _constituents(code):
 
 
 def _spot():
-    """东财全市场快照：{6位代码: {name,chg,mv,price,amount_yi,turnover,float_mv_yi}}。"""
+    """全市场快照：{6位代码: {name,chg,mv,price,amount_yi,turnover,float_mv_yi}}；东财失败回退腾讯。"""
     try:
         d = ak.stock_zh_a_spot_em()
     except Exception as e:
-        _log(f"[WARN] 东财快照失败 {type(e).__name__}，成分股统计跳过")
-        return {}
+        _log(f"[WARN] 东财快照失败 {type(e).__name__}，改用腾讯全市场快照")
+        try:
+            from fetch_data import _qq_full_snapshot
+            out = {}
+            for x in _qq_full_snapshot():
+                code = str(x.get("f12") or "")
+                if len(code) != 6:
+                    continue
+                out[code] = {
+                    "name": str(x.get("f14") or ""),
+                    "chg": x.get("f3"),
+                    "mv": x.get("f20"),
+                    "price": x.get("f2"),
+                    "amount_yi": (x.get("f6") or 0) / 1e8,
+                    "turnover": x.get("f8"),
+                    "float_mv_yi": (x.get("f21") or 0) / 1e8,
+                }
+            _log(f"腾讯全市场快照: {len(out)} 只")
+            return out
+        except Exception as e2:
+            _log(f"[WARN] 腾讯快照也失败 {type(e2).__name__}，成分股统计跳过")
+            return {}
 
     def _num(r, k, scale=1.0):
         try:
