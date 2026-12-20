@@ -146,11 +146,14 @@ def _enrich_sw_tree(data):
             for n in (n3, n2, n1):
                 if n:
                     n[key].append(slim)
-    for n in nodes:
-        n["limit_up"] = len(n["limit_list_up"])
-        n["limit_down"] = len(n["limit_list_down"])
+    total_pool = len(ld.get("up") or []) + len(ld.get("down") or [])
+    if total_pool and unmatched == 0:
+        for n in nodes:
+            n["limit_up"] = len(n["limit_list_up"])
+            n["limit_down"] = len(n["limit_list_down"])
     print(f"[OK] 行业树注入涨停明细：涨停 {sum(len(x['limit_list_up']) for x in tree.get('l3', []))} / "
-          f"跌停 {sum(len(x['limit_list_down']) for x in tree.get('l3', []))}（未匹配 {unmatched}）")
+          f"跌停 {sum(len(x['limit_list_down']) for x in tree.get('l3', []))}（未匹配 {unmatched}）"
+          + ("" if (total_pool and unmatched == 0) else "，保留成分股快照口径涨停统计"))
 
 
 def _enrich_sw_etf(data):
