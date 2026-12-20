@@ -8,7 +8,15 @@ from paths import DATA_DIR
 
 ANALYSIS_FILE = os.path.join(DATA_DIR, "analysis_result.json")
 TRIM_FILE = os.path.join(DATA_DIR, "analysis_trimmed.json")
+EXT_FILE = os.path.join(DATA_DIR, "analysis_trimmed_ext.json")
 JS_FILE = os.path.join(DATA_DIR, "analysis_data.js")
+
+# 首屏（市场总览）不需要的重数据，拆到 ?part=ext 懒加载
+EXT_KEYS = {
+    "ma60", "nfgj", "etf_flow", "broad_indices", "market_crowding",
+    "weipan_cons", "star50_cons", "bj50_cons_stocks", "sw_tree",
+    "etf_valuation", "industry_indices", "style_indices", "sentiment",
+}
 
 _LIMIT_FIELDS = ("code", "name", "board", "industry", "chg", "price", "amount_yi", "turnover",
                  "mv_yi", "float_mv_yi", "float_pct", "list_date")
@@ -177,9 +185,18 @@ def build():
         if isinstance(item, dict) and isinstance(item.get("ts_data"), list):
             item["ts_data"] = _sample_rows(item["ts_data"], 300)
 
+    ext_data = {k: data[k] for k in list(data.keys()) if k in EXT_KEYS}
+    core_data = {k: v for k, v in data.items() if k not in EXT_KEYS}
+    _mc = data.get("market_crowding")
+    if isinstance(_mc, dict):
+        core_data["market_crowding"] = {"latest_crowding": _mc.get("latest_crowding")}
+
     with open(TRIM_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-    print(f"[OK] 精简版已保存: {TRIM_FILE} ({os.path.getsize(TRIM_FILE)} bytes)")
+        json.dump(core_data, f, ensure_ascii=False)
+    print(f"[OK] 精简版(首屏)已保存: {TRIM_FILE} ({os.path.getsize(TRIM_FILE)} bytes)")
+    with open(EXT_FILE, "w", encoding="utf-8") as f:
+        json.dump(ext_data, f, ensure_ascii=False)
+    print(f"[OK] 扩展数据已保存: {EXT_FILE} ({os.path.getsize(EXT_FILE)} bytes)")
 
     js_str = json.dumps(data, ensure_ascii=False)
     with open(JS_FILE, "w", encoding="utf-8") as f:

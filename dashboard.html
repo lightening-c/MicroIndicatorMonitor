@@ -375,6 +375,18 @@ function syncTopbarHeight(){
 }
 window.addEventListener('resize', syncTopbarHeight);
 
+let _extLoaded=false, _extPromise=null;
+function loadExtData(){
+  if(_extLoaded) return Promise.resolve();
+  if(_extPromise) return _extPromise;
+  _extPromise=fetch('data/analysis_trimmed.json?part=ext').then(r=>r.ok?r.json():null).then(ext=>{
+    if(ext){ Object.assign(DATA, ext); _extLoaded=true; renderAll(); }
+  }).catch(e=>{
+    if(typeof toast==='function') toast('扩展数据加载失败，请刷新重试','err');
+  }).finally(()=>{ _extPromise=null; });
+  return _extPromise;
+}
+
 async function loadData(){
   try{
     const r=await fetch('data/analysis_trimmed.json');
@@ -383,8 +395,8 @@ async function loadData(){
     if(!DATA.st_board) try{ const rs=await fetch('data/st_board.json?t='+Date.now(),{cache:'no-store'}); if(rs.ok) DATA.st_board=await rs.json(); }catch(e){}
     if(!DATA.zhaban) try{ const rz=await fetch('data/zhaban.json?t='+Date.now(),{cache:'no-store'}); if(rz.ok) DATA.zhaban=await rz.json(); }catch(e){}
     if(!DATA.breadth5) try{ const rb5=await fetch('data/breadth5.json?t='+Date.now(),{cache:'no-store'}); if(rb5.ok) DATA.breadth5=await rb5.json(); }catch(e){}
-    if(!DATA.ma60) try{ const rm6=await fetch('data/ma60.json?t='+Date.now(),{cache:'no-store'}); if(rm6.ok) DATA.ma60=await rm6.json(); }catch(e){}
     renderAll();
+    setTimeout(loadExtData, 50);
     (function(){
       const b=document.getElementById('intradayBadge');
       const ia=DATA.intraday;
@@ -542,6 +554,12 @@ function makeMultiBarChart(domId, names, seriesNames, seriesData){
 function switchTab(idx){
   currentTab=idx;
   document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',i===idx));
+  if(typeof DATA!=='undefined'&&DATA&&!_extLoaded&&idx>0){
+    const content=document.getElementById('tabContent');
+    if(content) content.innerHTML='<div style="padding:60px;text-align:center;color:var(--dim)">数据加载中…</div>';
+    loadExtData();
+    return;
+  }
   renderTab();
 }
 

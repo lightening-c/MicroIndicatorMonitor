@@ -434,6 +434,9 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json(404, {"ok": False, "message": "Not Found"})
 
     def do_GET(self):
+        path_only, _, query = self.path.partition("?")
+        if path_only == "/data/analysis_trimmed.json" and "part=ext" in query.split("&"):
+            self.path = "/data/analysis_trimmed_ext.json"
         parsed = self.path.split("?")[0]
         if parsed == "/api/status":
             self.send_json(200, {
@@ -464,6 +467,9 @@ class APIHandler(http.server.SimpleHTTPRequestHandler):
             self._serve_file(None)
 
     def do_HEAD(self):
+        path_only, _, query = self.path.partition("?")
+        if path_only == "/data/analysis_trimmed.json" and "part=ext" in query.split("&"):
+            self.path = "/data/analysis_trimmed_ext.json"
         if self.path == "/":
             self.path = "/dashboard.html"
         self._serve_file(None)
