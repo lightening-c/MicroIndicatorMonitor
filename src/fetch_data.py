@@ -490,6 +490,65 @@ def _calc_hi_lo(valid, st_list, trade_date):
     return hi[5], hi[20], hi[60], lo[5], lo[20]
 
 
+def fetch_bj50_cons(trade_date):
+    """北证50 成分股明细：官方成分名单 + 腾讯北交所个股行情。"""
+    cons = ak.index_stock_cons(symbol="899050")
+    codes = [str(c).split(".")[0].zfill(6) for c in cons["品种代码"]]
+    nm_map = {}
+    if "品种名称" in cons.columns:
+        for c, n in zip(cons["品种代码"], cons["品种名称"]):
+            nm_map[str(c).split(".")[0].zfill(6)] = str(n)
+    rows = {}
+    hdr = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
+    for i in range(0, len(codes), 60):
+        chunk = codes[i:i + 60]
+        try:
+            r = requests.get("https://qt.gtimg.cn/q=" + ",".join("bj" + c for c in chunk),
+                             headers=hdr, timeout=15)
+            r.encoding = "gbk"
+            for line in r.text.strip().splitlines():
+                f = line.split('="')[-1].rstrip('";').split("~")
+                if len(f) < 46 or not f[2]:
+                    continue
+                c = str(f[2]).zfill(6)
+                try:
+                    px = float(f[3])
+                    chg = float(f[32]) if f[32] else None
+                    amount_yi = round(float(f[37] or 0) / 1e4, 3)
+                    turnover = round(float(f[38] or 0), 2)
+                    fmv = round(float(f[44] or 0), 2)
+                    mv = round(float(f[45] or 0), 2)
+                except Exception:
+                    continue
+                if px <= 0:
+                    continue
+                rows[c] = {
+                    "code": c, "name": str(f[1] or nm_map.get(c, "")), "industry": "",
+                    "price": round(px, 2),
+                    "chg": round(chg, 2) if chg is not None else None,
+                    "amount_yi": amount_yi, "turnover": turnover,
+                    "mv_yi": mv, "float_mv_yi": fmv,
+                    "list_date": "", "prev_close": None,
+                    "float_pct": round(fmv / mv * 100, 1) if (mv and fmv) else None,
+                }
+        except Exception as e:
+            print(f"  [WARN] 北证50 行情失败: {e}")
+    lst = []
+    for c in codes:
+        if c in rows:
+            lst.append(rows[c])
+        else:
+            lst.append({"code": c, "name": nm_map.get(c, ""), "industry": "", "price": None, "chg": None,
+                        "amount_yi": None, "turnover": None, "mv_yi": None, "float_mv_yi": None,
+                        "list_date": "", "prev_close": None})
+    out = {"date": trade_date, "list": lst}
+    with open(os.path.join(DATA_DIR, "bj50_cons_stocks.json"), "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False)
+    hit = sum(1 for x in lst if x.get("price") is not None)
+    print(f"  [OK] 北证50 成分 {hit}/{len(codes)} 只已保存")
+    return out
+
+
 def fetch_weipan_cons(limit=400):
     """微盘400成分股：沪深 A 股按总市值升序取前 400（剔除 ST/退市/停牌）。
 
@@ -902,10 +961,9 @@ def fetch_weipan_cons(limit=400):
     except Exception as e:
         print(f"  [WARN] 当日调仓计算失败: {e}")
 
-    # 科创50 / 北证50：按官方成分名单筛选同一快照
+    # 科创50：按官方成分名单筛选同一快照（北交所不在腾讯全市场榜单中，单独抓）
     by_code = {z["code"]: z for z in valid}
-    for idx_code, out_name, label in (("000688", "star50_cons.json", "科创50"),
-                                      ("899050", "bj50_cons_stocks.json", "北证50")):
+    for idx_code, out_name, label in (("000688", "star50_cons.json", "科创50"),):
         try:
             cons = ak.index_stock_cons(symbol=idx_code)
             codes = [str(c).split(".")[0].zfill(6) for c in cons["品种代码"]]
@@ -916,6 +974,10 @@ def fetch_weipan_cons(limit=400):
             print(f"  [OK] {label} 成分 {len(lst)}/{len(codes)} 只已保存")
         except Exception as e:
             print(f"  [WARN] {label} 成分失败: {e}")
+    try:
+        fetch_bj50_cons(trade_date)
+    except Exception as e:
+        print(f"  [WARN] 北证50 成分失败: {e}")
     return payload
 
 
