@@ -2180,10 +2180,12 @@ async function showSwEtf(code){
     }catch(e){}
   }
   list=(list||[]).slice().sort((a,b)=>(b.mv_yi||0)-(a.mv_yi||0));
-  const cols=[{label:'代码'},{label:'名称'},{label:'现价',num:1,align:1},{label:'涨跌幅',num:1,align:1},{label:'成交额(亿)',num:1,align:1},{label:'规模(亿)',num:1,align:1}];
-  const data=list.map(r=>{
+  const cols=[{label:'#'},{label:'代码'},{label:'名称'},{label:'现价',num:1,align:1},{label:'涨跌幅',num:1,align:1},{label:'成交额(亿)',num:1,align:1},{label:'规模(亿)',num:1,align:1}];
+  const data=list.map((r,i)=>{
     const ch=r.chg, cc=ch>0?'up':ch<0?'down':'flat';
+    const rkTxt='<span style="color:'+(i<3?'var(--accent)':'var(--dim)')+';font-family:Orbitron,monospace">'+(i+1)+'</span>';
     return [
+      {v:i+1,html:rkTxt},
       {v:r.code||''},
       {v:r.name||'',html:r.name||'--'},
       {v:r.price,html:r.price!=null?r.price.toFixed(3):'--'},
@@ -2195,7 +2197,7 @@ async function showSwEtf(code){
   const body=list.length
     ? _swTable(cols,data)
     : '<div style="padding:16px 4px;color:var(--dim)">暂无该行业 ETF</div>';
-  _swModal(`${node.name} · ETF（${list.length} 只）`, (DATA.sw_tree||{}).trade_date||'', body, '默认按规模降序，点击数字列标题可切换升降序；按基金简称关键词映射到申万行业，规模取最新总市值；跨境/宽基 ETF 不计入，个别主题基金归类仅供参考。');
+  _swModal(`${node.name} · ETF（${list.length} 只）`, (DATA.sw_tree||{}).trade_date||'', body, '默认按规模降序排名，点击数字列标题可切换升降序；按基金简称关键词映射到申万行业，规模取最新总市值；跨境/宽基 ETF 不计入，个别主题基金归类仅供参考。');
 }
 
 async function showSwLimit(code,kind){
@@ -2916,12 +2918,14 @@ function renderEtfFlowPanels(){
   });
   const rest=BE.slice(4), restAmt=rest.reduce((a,x)=>a+(x.amount_yi||0),0);
   if(restAmt>0) leg+='<div style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:2px;background:'+colors[4]+';display:inline-block;flex:0 0 8px"></i><span style="flex:1">其余 '+rest.length+' 只</span><b>'+efFmt(restAmt,1)+'亿</b><span style="color:var(--dim);width:42px;text-align:right">'+(inflow?(restAmt/inflow*100).toFixed(1):'0.0')+'%</span></div>';
+  const E2=[...E].sort((a,b)=>((b.burst_amt_yi||0)-(a.burst_amt_yi||0))||((b.amount_yi||0)-(a.amount_yi||0))||((b.net_yi||0)-(a.net_yi||0)));
   let rows='';
-  E.forEach(e=>{
+  E2.forEach((e,ri)=>{
     const br=e.burst_count>0;
+    const rankTxt='<span style="display:inline-block;min-width:22px;color:'+(ri<3?'var(--accent)':'var(--dim)')+';font-size:11px;font-family:Orbitron,monospace;margin-right:2px">'+(ri+1)+'</span>';
     const pulses=(e.pulses||[]).map(p=>p.start+'-'+p.end);
     const pTxt=pulses.length?(pulses.slice(0,3).join(' ')+(pulses.length>3?' 等'+pulses.length+'次':'')):'—';
-    rows+='<tr class="'+(br?'ef-burst':'')+'" onclick="showEtfMinute(\''+e.code+'\')" title="点击查看分时图"><td>'+e.name+(br?'<span class="ef-burst-tag">爆量'+(e.burst_src==='5m'?'·5m':'')+'</span>':'')+'</td><td style="color:var(--dim)">'+e.group+'</td>'
+    rows+='<tr class="'+(br?'ef-burst':'')+'" onclick="showEtfMinute(\''+e.code+'\')" title="点击查看分时图"><td>'+rankTxt+e.name+(br?'<span class="ef-burst-tag">爆量'+(e.burst_src==='5m'?'·5m':'')+'</span>':'')+'</td><td style="color:var(--dim)">'+e.group+'</td>'
       +'<td>'+efFmt(e.amount_yi,1)+'</td>'
       +'<td>'+(br?efFmt(e.burst_amt_yi,1):'—')+'</td>'
       +'<td>'+efFmt(e.vr,2)+'</td>'
@@ -2986,7 +2990,7 @@ function renderEtfFlowPanels(){
     +'</div>'
   +'</div>'
   +'<div class="chart-panel full" style="margin-top:12px;padding:10px 12px">'
-    +'<div class="chart-title" style="margin-bottom:6px;font-size:13px">全量宽基 ETF 明细（'+N+' 只 · 爆量 / 量比 / 20 日量能比 / 净申购）</div>'
+    +'<div class="chart-title" style="margin-bottom:6px;font-size:13px">全量宽基 ETF 明细（'+N+' 只 · 按爆量时段成交额降序排名，爆量为 0 按全天成交降序）</div>'
     +'<div style="overflow:auto;max-height:560px"><table class="ef-table"><thead><tr>'
       +'<th>ETF</th><th>分组</th><th>全天成交(亿)</th><th>爆量时段(亿)</th><th>量比</th><th>20日量能比</th><th>爆量次数</th><th>最大倍数</th><th>最大单分(亿)</th><th style="text-align:left">爆量时段</th><th>净申购(亿)</th>'
     +'</tr></thead><tbody>'+rows+'</tbody></table></div>'

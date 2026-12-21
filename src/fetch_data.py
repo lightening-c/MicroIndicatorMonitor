@@ -445,6 +445,51 @@ def fetch_zhaban_pool():
     return payload
 
 
+def _calc_hi_lo(valid, st_list, trade_date):
+    """用 price_hist.json 收盘价序列计算创 5/20/60 日新高/新低家数（去 ST）。"""
+    p = os.path.join(DATA_DIR, "price_hist.json")
+    if not os.path.exists(p):
+        return None, None, None, None, None
+    try:
+        hist = json.load(open(p, encoding="utf-8"))
+    except Exception:
+        return None, None, None, None, None
+    live = {}
+    for z in list(valid) + list(st_list):
+        nm = str(z.get("name") or "")
+        if "ST" in nm.upper() or "退" in nm:
+            continue
+        px = z.get("price")
+        if px and px > 0:
+            live[str(z.get("code"))] = float(px)
+    if not live:
+        return None, None, None, None, None
+    sample = [c for c in list(live)[:500] if hist.get(c)]
+    same = sum(1 for c in sample if abs(hist[c][-1] - live[c]) < 1e-6)
+    includes_today = bool(sample) and same >= len(sample) * 0.8
+    hi = {5: 0, 20: 0, 60: 0}
+    lo = {5: 0, 20: 0, 60: 0}
+    for c, px in live.items():
+        hs = hist.get(c) or []
+        if not hs:
+            continue
+        if includes_today and abs(hs[-1] - px) < 1e-6:
+            closes = hs[:-1] + [px]
+        else:
+            closes = hs + [px]
+        L = len(closes)
+        for N in (5, 20, 60):
+            if L < N + 1:
+                continue
+            cur = closes[-1]
+            prev = closes[-(N + 1):-1]
+            if cur > max(prev):
+                hi[N] += 1
+            if cur < min(prev):
+                lo[N] += 1
+    return hi[5], hi[20], hi[60], lo[5], lo[20]
+
+
 def fetch_weipan_cons(limit=400):
     """微盘400成分股：沪深 A 股按总市值升序取前 400（剔除 ST/退市/停牌）。
 
@@ -647,27 +692,16 @@ def fetch_weipan_cons(limit=400):
             print(f"  [WARN] 等权指数失败: {e}")
         print(f"  [INFO] 全A等权收益 {_ew}% -> 等权指数 {_ew_idx}")
 
-        # 创N日新高/新低家数（同花顺；网络慢时限时 45 秒跳过）
+        # 创N日新高/新低家数（用 price_hist.json 收盘价历史计算，避免同花顺接口超时）
         _hi5 = _hi20 = _hi60 = _lo5 = _lo20 = None
         try:
-            import signal as _sig
-            _old = None
-            if hasattr(_sig, "SIGALRM"):
-                _old = _sig.signal(_sig.SIGALRM, lambda s, f: (_ for _ in ()).throw(TimeoutError("同花顺统计超时")))
-                _sig.alarm(45)
-            try:
-                _hi5 = len(ak.stock_rank_xstp_ths(symbol="5日均线"))
-                _hi20 = len(ak.stock_rank_xstp_ths(symbol="20日均线"))
-                _hi60 = len(ak.stock_rank_xstp_ths(symbol="60日均线"))
-                _lo5 = len(ak.stock_rank_xxtp_ths(symbol="5日均线"))
-                _lo20 = len(ak.stock_rank_xxtp_ths(symbol="20日均线"))
-                print(f"  [OK] 新高/新低：5日 {_hi5}/{_lo5}，20日 {_hi20}/{_lo20}，60日新高 {_hi60}")
-            finally:
-                if _old is not None:
-                    _sig.alarm(0)
-                    _sig.signal(_sig.SIGALRM, _old)
+            _hi5, _hi20, _hi60, _lo5, _lo20 = _calc_hi_lo(valid, st_list, trade_date)
+            if _hi5 is not None:
+                print(f"  [OK] 新高/新低(收盘价口径)：5日 {_hi5}/{_lo5}，20日 {_hi20}/{_lo20}，60日新高 {_hi60}")
+            else:
+                print("  [WARN] 新高/新低：price_hist.json 不可用，跳过")
         except Exception as e:
-            print(f"  [WARN] 新高新低统计失败/超时跳过: {type(e).__name__}: {e}")
+            print(f"  [WARN] 新高新低统计失败: {type(e).__name__}: {e}")
 
         if len(_all_chg) < 4000:
             print(f"  [WARN] 快照样本不足（{len(_all_chg)} 只），跳过本次宽度/比例写入以免污染数据")
